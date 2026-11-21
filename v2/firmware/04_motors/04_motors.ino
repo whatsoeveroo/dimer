@@ -5,10 +5,15 @@
 // Needs: power board on, HEAD wires, PL PR wires to D0 D1, both motors plugged in.
 #include "motors.h"
 
+// Runs one step: speeds up gently (driveSmooth), runs for 1.5 s, stops, rests 0.5 s.
 void step(const char *name, int left, int right) {
   Serial.println(name);
-  drive(left, right);
-  delay(1500);
+  driveSmooth(left, right);
+  unsigned long start = millis();
+  while (millis() - start < 1500) {   // keep calling motorsUpdate() so the speed can climb
+    motorsUpdate();
+    delay(5);
+  }
   stopMotors();
   delay(500);
 }

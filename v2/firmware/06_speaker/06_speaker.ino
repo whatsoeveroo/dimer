@@ -4,21 +4,19 @@
 // amplifier VIN to 5V and GND to GND, speaker in the amplifier's screw terminal.
 #include "sound.h"
 
-const char *names[] = { "beep", "hello", "happy", "question", "scared", "sleepy", "whee" };
-
 void setup() {
   Serial.begin(115200);
   delay(2000);
   if (soundBegin()) Serial.println("Speaker ready");
-  else Serial.println("Speaker did not start. Check the wiring.");
+  else Serial.println("Speaker did not start. Check the board choice and wiring.");
 }
 
 void loop() {
-  for (int s = SND_BEEP; s <= SND_WHEE; s++) {
+  for (int s = 0; s < SND_COUNT; s++) {        // every sound listed in the sound.h tab
     Serial.print("Playing: ");
-    Serial.println(names[s]);
+    Serial.println(soundNames[s]);
     say((Sound)s);
-    delay(1500);
+    delay(1800);
   }
   delay(2000);
 }

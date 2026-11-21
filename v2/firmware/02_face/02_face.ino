@@ -4,8 +4,8 @@
 // Needs: the XIAO and the screen wired as in the guide (only 3V3, GND, D8, D9, D10).
 #include "face.h"
 
-Mood moods[] = { MOOD_NORMAL, MOOD_HAPPY, MOOD_SURPRISED, MOOD_SCARED, MOOD_SLEEPY, MOOD_DIZZY };
-const char *moodNames[] = { "normal", "happy", "surprised", "scared", "sleepy", "dizzy" };
+// The moods and their names (moodNames) are listed in the face.h tab.
+const int MOOD_COUNT = 9;
 int moodIndex = 0;
 unsigned long lastChangeMs = 0;
 
@@ -18,8 +18,8 @@ void setup() {
 void loop() {
   if (millis() - lastChangeMs > 2000) {     // every 2 seconds: next mood, look somewhere new
     lastChangeMs = millis();
-    moodIndex = (moodIndex + 1) % 6;
-    faceMood(moods[moodIndex]);
+    moodIndex = (moodIndex + 1) % MOOD_COUNT;
+    faceMood((Mood)moodIndex);
     faceLook(random(-10, 11) / 10.0, random(-10, 11) / 10.0);
     Serial.print("Mood: ");
     Serial.println(moodNames[moodIndex]);

@@ -1,14 +1,23 @@
 // The two tracks. Speed goes from -255 (full reverse) through 0 (stop) to 255 (full forward).
-// The XIAO makes the speed signal (PWM) and the expander sets the direction.
+// The XIAO makes the speed signal (PWM) and the expander sets the direction:
+// forward = DIR 0 and PWM = speed, reverse = DIR 1 and PWM = 255 - speed.
+//
+// drive(l, r)       sets both speeds at once
+// driveSmooth(l, r) sets where to go; motorsUpdate() (every loop) climbs there in about 0.25 s.
+//                   Smooth starts stop the 5 V from dipping and resetting the XIAO.
+// stopMotors()      always instant
 #pragma once
 #include "dimer_v2_pins.h"
-#include "dimer_settings.h"
+#include "dimer_config.h"
 #include "expander.h"
 
 #define MOTOR_LEFT  0
 #define MOTOR_RIGHT 1
+#define MOTOR_RAMP_PER_SEC 1000   // speed units per second for driveSmooth
 
 int motorSpeedNow[2] = {0, 0};
+int motorTarget[2] = {0, 0};
+unsigned long motorLastRampMs = 0;
 
 void motorsBegin() {
   ledcAttach(PIN_MOT_L_PWM, 20000, 8);   // 20 kHz, so the motors do not whine; 8 bits = 0-255
@@ -18,45 +27,47 @@ void motorsBegin() {
   expSetPin(EXP_MOT_SLEEP, true);        // wake the motor driver
 }
 
-void motorSet(int side, int speed) {
+// Returns false if the direction could not be set; the track is then stopped.
+bool motorSet(int side, int speed) {
   speed = constrain(speed, -255, 255);
   int pwmPin = (side == MOTOR_LEFT) ? PIN_MOT_L_PWM : PIN_MOT_R_PWM;
   int dirPin = (side == MOTOR_LEFT) ? EXP_MOT_L_DIR : EXP_MOT_R_DIR;
-  bool flip  = (side == MOTOR_LEFT) ? MOT_L_FLIP : MOT_R_FLIP;
+  bool flip  = (side == MOTOR_LEFT) ? cfg.motLFlip : cfg.motRFlip;
 
-  int old = motorSpeedNow[side];
-  bool oldReverse = (old < 0) != flip && old != 0;
-  bool newReverse = (speed < 0) != flip && speed != 0;
-
-  if (old != 0 && oldReverse != newReverse) {  // changing direction: stop for 20 ms first
-    ledcWrite(pwmPin, oldReverse ? 255 : 0);
-    delay(20);
-  }
-  if (oldReverse != newReverse) expSetPin(dirPin, newReverse);
+  bool dirNow = expGetPin(dirPin);                       // what the direction pin really is
+  bool wantReverse = speed != 0 && ((speed < 0) != flip);
   int amount = abs(speed);
-  ledcWrite(pwmPin, newReverse ? 255 - amount : amount);
+
+  if (speed == 0) {                                      // stop: no need to touch the direction pin
+    ledcWrite(pwmPin, dirNow ? 255 : 0);                 // DIR 1 + PWM 255 = brake, DIR 0 + PWM 0 = coast
+    motorSpeedNow[side] = 0;
+    return true;
+  }
+  if (wantReverse != dirNow) {
+    if (motorSpeedNow[side] != 0) {                      // changing direction: stop for 20 ms first
+      ledcWrite(pwmPin, dirNow ? 255 : 0);
+      delay(20);
+    }
+    if (!expSetPin(dirPin, wantReverse)) {               // chip did not answer: stay stopped
+      ledcWrite(pwmPin, dirNow ? 255 : 0);
+      motorSpeedNow[side] = 0;
+      return false;
+    }
+    dirNow = wantReverse;
+  }
+  ledcWrite(pwmPin, dirNow ? 255 - amount : amount);
   motorSpeedNow[side] = speed;
+  return true;
 }
 
 void drive(int left, int right) {
+  motorTarget[MOTOR_LEFT] = constrain(left, -255, 255);
+  motorTarget[MOTOR_RIGHT] = constrain(right, -255, 255);
   motorSet(MOTOR_LEFT, left);
   motorSet(MOTOR_RIGHT, right);
 }
 
-void stopMotors();   // defined below, after the smooth-start helpers
-
-void motorsSleep() {                     // stop and switch the driver off
-  stopMotors();
-  expSetPin(EXP_MOT_SLEEP, false);
-}
-
-// ---------- Smooth starts ----------
-// Starting both motors at full speed at once pulls a big gulp of current, which can make the
-// 5 V dip and reset the XIAO. driveSmooth() sets where we want to go; motorsUpdate(), called
-// every loop, climbs there over about 0.25 s. Stopping (stopMotors) is always instant.
-int motorTarget[2] = {0, 0};
-unsigned long motorLastRampMs = 0;
-#define MOTOR_RAMP_PER_SEC 1000   // speed units per second
+void stopMotors() { drive(0, 0); }
 
 void driveSmooth(int left, int right) {
   motorTarget[MOTOR_LEFT] = constrain(left, -255, 255);
@@ -76,7 +87,9 @@ void motorsUpdate() {
   }
 }
 
-void stopMotors() {                      // instant stop, and forget any smooth target
-  motorTarget[MOTOR_LEFT] = motorTarget[MOTOR_RIGHT] = 0;
-  drive(0, 0);
+bool motorsMoving() { return motorSpeedNow[0] != 0 || motorSpeedNow[1] != 0; }
+
+void motorsSleep() {                     // stop and switch the driver off
+  stopMotors();
+  expSetPin(EXP_MOT_SLEEP, false);
 }

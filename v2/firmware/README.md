@@ -13,7 +13,8 @@ Arduino sketches for the XIAO ESP32S3 Sense. Start with the beginner guide
 | `06_speaker` | MAX98357A amplifier, robot chirps | Power board + amplifier |
 | `07_microphone` | Sense board microphone, clap level | XIAO Sense only |
 | `08_camera` | Sense camera, live picture over Wi-Fi | XIAO Sense only |
-| `09_dimer_brain` | The robot: wander, avoid edges, react to lifting and claps, sleep | Everything |
+| `09_dimer_brain` | The simple robot: wander, avoid edges, react to lifting and claps, sleep | Everything |
+| `10_dimer_plus` | The full robot: camera vision on the second core, ball chasing, follows movement, clap commands, energy and sleep, phone control page over Wi-Fi, settings saved on the robot, wireless upload, greets a second Dimer | Everything |
 
 Arduino IDE 2, board **esp32 > XIAO_ESP32S3** (esp32 core 3.x by Espressif), Tools > PSRAM > **OPI PSRAM**.
 Library: **Adafruit ST7735 and ST7789 Library** (with its dependencies). Everything else is in the esp32 core.
@@ -21,7 +22,9 @@ Library: **Adafruit ST7735 and ST7789 Library** (with its dependencies). Everyth
 ## Shared code
 
 The pin map is `dimer_v2_pins.h` here. `common/` holds the tunable numbers (`dimer_settings.h`) and one tab per part
-(`expander.h`, `motors.h`, `tilt.h`, `face.h`, `sound.h`, `mic.h`). The Arduino IDE only sees files inside a sketch's
+(`expander.h`, `motors.h`, `tilt.h`, `face.h`, `sound.h`, `mic.h`, and for 10: `vision.h`, `net.h`, `webpage.h`, `store.h`, `friends.h`). The Arduino IDE only sees files inside a sketch's
 own folder, so each sketch carries copies. Edit the pin map or `common/`, then run `python3 sync_common.py`.
+The script never overwrites a sketch's existing `dimer_settings.h`, so your tuned numbers are safe; new settings
+get defaults from `dimer_config.h`.
 
 The tuned numbers for your robot go in `09_dimer_brain/dimer_settings.h`.

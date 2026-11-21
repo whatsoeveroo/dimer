@@ -2,21 +2,20 @@
 // The head moves smoothly to the target; call tiltUpdate() often (every loop).
 #pragma once
 #include "dimer_v2_pins.h"
-#include "dimer_settings.h"
+#include "dimer_config.h"
 
 float tiltNowDeg = 0;
 float tiltTargetDeg = 0;
 float tiltSpeedDegPerSec = 60;
 unsigned long tiltLastMs = 0;
 
-void tiltWriteDeg(float deg) {
-  deg = constrain(deg, TILT_MIN_DEG, TILT_MAX_DEG);   // never past the stops
-  float us = TILT_ZERO_US + TILT_DIRECTION * deg * TILT_US_PER_DEG;
-  ledcWrite(PIN_SERVO_TILT, (uint32_t)(us * 16383.0 / 20000.0));  // one pulse every 20 ms
+void tiltWriteMicros(int us) {           // raw pulse length; 20 ms between pulses
+  ledcWrite(PIN_SERVO_TILT, (uint32_t)(us * 16383.0 / 20000.0));
 }
 
-void tiltWriteMicros(int us) {           // raw pulse, for finding TILT_ZERO_US in lesson 5
-  ledcWrite(PIN_SERVO_TILT, (uint32_t)(us * 16383.0 / 20000.0));
+void tiltWriteDeg(float deg) {
+  deg = constrain(deg, TILT_MIN_DEG, TILT_MAX_DEG);   // never past the stops
+  tiltWriteMicros((int)(cfg.tiltZeroUs + cfg.tiltDirection * deg * cfg.tiltUsPerDeg));
 }
 
 void tiltBegin() {
@@ -30,6 +29,14 @@ void tiltTo(float deg, float degPerSec = 60) {
   tiltTargetDeg = constrain(deg, TILT_MIN_DEG, TILT_MAX_DEG);
   tiltSpeedDegPerSec = degPerSec;
 }
+
+// Jump the remembered position (used after testing raw pulses, so the next move starts from here).
+void tiltResetTo(float deg) {
+  tiltNowDeg = tiltTargetDeg = constrain(deg, TILT_MIN_DEG, TILT_MAX_DEG);
+  tiltLastMs = millis();
+}
+
+bool tiltMoving() { return tiltNowDeg != tiltTargetDeg; }
 
 void tiltUpdate() {
   unsigned long now = millis();

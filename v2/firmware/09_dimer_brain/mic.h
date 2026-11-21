@@ -1,26 +1,66 @@
 // The microphone on the XIAO Sense camera board (PDM type, wired inside the board:
-// clock on GPIO 42, data on GPIO 41). We only use it to hear how loud it is, e.g. a clap.
+// clock on GPIO 42, data on GPIO 41). We use it to hear how loud it is, and to count claps.
+// It listens all the time in a background task, so no sound is missed while the robot is busy.
+//   micLoudness()  loudest moment since you last asked (0 = silent, up to 32767)
+//   micTakeClaps() how many claps in the last finished group (1 = one clap, 2 = double clap...), else 0
 #pragma once
 #include <ESP_I2S.h>
+#include "dimer_config.h"
 
 #define MIC_CLK_PIN  42
 #define MIC_DATA_PIN 41
-I2SClass mic(I2S_NUM_0);   // PDM microphones only work on I2S unit 0
+// Start the microphone BEFORE the speaker: PDM microphones only work on I2S unit 0,
+// and each I2SClass takes the first free unit when it begins.
+I2SClass mic;
+
+volatile int micPeakSinceAsked = 0;
+volatile int micClapGroup = 0;           // claps in a finished group, waiting to be taken
+volatile bool micMuted = false;          // set true to ignore sounds (e.g. while Dimer itself talks)
+int micClapsRunning = 0;
+unsigned long micLastClapMs = 0;
+
+void micTask(void *) {
+  int16_t buf[256];                      // 16 ms of sound per read
+  bool wasLoud = false;
+  for (;;) {
+    size_t got = mic.readBytes((char *)buf, sizeof(buf)) / sizeof(int16_t);
+    if (got == 0) { vTaskDelay(10); continue; }
+    long sum = 0;
+    for (size_t i = 0; i < got; i++) sum += buf[i];
+    int mean = sum / (long)got;          // remove the steady offset
+    int peak = 0;
+    for (size_t i = 0; i < got; i++) peak = max(peak, abs(buf[i] - mean));
+    if (peak > micPeakSinceAsked) micPeakSinceAsked = peak;
+
+    unsigned long now = millis();
+    bool loud = !micMuted && peak > cfg.clapLevel;
+    if (loud && !wasLoud && now - micLastClapMs > 120) {   // a new clap starts
+      micClapsRunning++;
+      micLastClapMs = now;
+    }
+    wasLoud = loud;
+    if (micClapsRunning > 0 && now - micLastClapMs > 600) {  // group finished: 0.6 s of no new clap
+      micClapGroup = micClapsRunning;
+      micClapsRunning = 0;
+    }
+  }
+}
 
 bool micBegin() {
   mic.setPinsPdmRx(MIC_CLK_PIN, MIC_DATA_PIN);
-  return mic.begin(I2S_MODE_PDM_RX, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO);
+  if (!mic.begin(I2S_MODE_PDM_RX, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO)) return false;
+  xTaskCreatePinnedToCore(micTask, "mic", 4096, NULL, 2, NULL, 0);
+  return true;
 }
 
-// Listens for 8 ms and returns how loud the loudest moment was (0 = silent, up to 32767).
 int micLoudness() {
-  int16_t buf[128];
-  size_t got = mic.readBytes((char *)buf, sizeof(buf)) / sizeof(int16_t);
-  if (got == 0) return 0;
-  long sum = 0;
-  for (size_t i = 0; i < got; i++) sum += buf[i];
-  int mean = sum / (long)got;                  // remove the steady offset
-  int peak = 0;
-  for (size_t i = 0; i < got; i++) peak = max(peak, abs(buf[i] - mean));
-  return peak;
+  int p = micPeakSinceAsked;
+  micPeakSinceAsked = 0;
+  return p;
+}
+
+int micTakeClaps() {
+  int n = micClapGroup;
+  micClapGroup = 0;
+  return n;
 }

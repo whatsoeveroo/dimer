@@ -7,9 +7,11 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_ST7735.h>
 #include "dimer_v2_pins.h"
-#include "dimer_settings.h"
+#include "dimer_config.h"
 
-enum Mood { MOOD_NORMAL, MOOD_HAPPY, MOOD_SURPRISED, MOOD_SCARED, MOOD_SLEEPY, MOOD_DIZZY };
+enum Mood { MOOD_NORMAL, MOOD_HAPPY, MOOD_SURPRISED, MOOD_SCARED, MOOD_SLEEPY, MOOD_DIZZY,
+            MOOD_LOVE, MOOD_FOCUSED, MOOD_ASLEEP };
+const char *moodNames[] = { "normal", "happy", "surprised", "scared", "sleepy", "dizzy", "love", "focused", "asleep" };
 
 // CS is wired to GND and RES to 3V3, so we pass -1 for both.
 Adafruit_ST7735 tft(&SPI, -1, PIN_LCD_DC, -1);
@@ -19,17 +21,20 @@ Mood faceMoodNow = MOOD_NORMAL;
 float faceLookX = 0, faceLookY = 0;          // where the eyes are now (-1 .. 1)
 float faceLookTargetX = 0, faceLookTargetY = 0;
 float faceOpen = 1.0;                         // 1 = eyes open, 0 = shut
-unsigned long faceNextBlinkMs = 0, faceBlinkStartMs = 0, faceLastDrawMs = 0;
+unsigned long faceNextBlinkMs = 0, faceBlinkStartMs = 0, faceLastDrawMs = 0, faceTextUntilMs = 0;
 bool faceBlinking = false;
 uint16_t faceEyeColor;
+char faceTextLine1[28] = "", faceTextLine2[28] = "";
+
+void faceSetColor(int r, int g, int b) { faceEyeColor = tft.color565(r, g, b); }
 
 void faceBegin() {
   SPI.begin(PIN_LCD_SCK, -1, PIN_LCD_MOSI, -1);   // only clock and data out; D9 is used for DC
   // The library sends the software reset (0x01) and waits, because RES is not wired to a pin.
-  tft.initR(FACE_IPS_PLUGIN ? INITR_MINI160x80_PLUGIN : INITR_MINI160x80);
-  tft.setRotation(FACE_ROTATION);
+  tft.initR(cfg.faceIpsPlugin ? INITR_MINI160x80_PLUGIN : INITR_MINI160x80);
+  tft.setRotation(cfg.faceRotation);
   tft.fillScreen(ST77XX_BLACK);
-  faceEyeColor = tft.color565(FACE_EYE_R, FACE_EYE_G, FACE_EYE_B);
+  faceSetColor(cfg.eyeR, cfg.eyeG, cfg.eyeB);
   faceNextBlinkMs = millis() + 2000;
 }
 
@@ -40,6 +45,20 @@ void faceLook(float x, float y) {             // -1 = left/up, 1 = right/down
 }
 void faceBlink() { faceBlinking = true; faceBlinkStartMs = millis(); }
 
+// Shows two short lines of text instead of the eyes for a while (e.g. the Wi-Fi address).
+void faceShowText(const char *line1, const char *line2, unsigned long ms) {
+  strlcpy(faceTextLine1, line1, sizeof(faceTextLine1));
+  strlcpy(faceTextLine2, line2, sizeof(faceTextLine2));
+  faceTextUntilMs = millis() + ms;
+}
+
+void faceDrawHeart(int cx, int cy, int s, uint16_t col) {
+  GFXcanvas16 &c = faceCanvas;
+  c.fillCircle(cx - s / 2, cy - s / 3, s / 2 + 1, col);
+  c.fillCircle(cx + s / 2, cy - s / 3, s / 2 + 1, col);
+  c.fillTriangle(cx - s - 1, cy - s / 4, cx + s + 1, cy - s / 4, cx, cy + s, col);
+}
+
 // Draws one eye. cx, cy = centre; side = -1 for the left eye, 1 for the right.
 void faceDrawEye(int cx, int cy, int side) {
   GFXcanvas16 &c = faceCanvas;
@@ -48,6 +67,7 @@ void faceDrawEye(int cx, int cy, int side) {
   if (faceMoodNow == MOOD_SURPRISED) { w = 36; h = 48; }
   if (faceMoodNow == MOOD_SCARED)    { w = 22; h = 30; }
   if (faceMoodNow == MOOD_SLEEPY)    { h = 10; }
+  if (faceMoodNow == MOOD_FOCUSED)   { w = 34; h = 22; }
   int hh = max(3, (int)(h * faceOpen));
 
   if (faceMoodNow == MOOD_DIZZY) {          // X-shaped eyes
@@ -55,6 +75,15 @@ void faceDrawEye(int cx, int cy, int side) {
       c.drawLine(cx - 12 + t, cy - 12, cx + 12 + t, cy + 12, col);
       c.drawLine(cx - 12 + t, cy + 12, cx + 12 + t, cy - 12, col);
     }
+    return;
+  }
+  if (faceMoodNow == MOOD_LOVE) {           // heart eyes that beat
+    int s = 14 + (int)(2 * sin(millis() / 120.0));
+    faceDrawHeart(cx, cy, s, tft.color565(255, 60, 120));
+    return;
+  }
+  if (faceMoodNow == MOOD_ASLEEP) {         // closed eyes, gentle curve
+    for (int t = 0; t < 3; t++) c.drawLine(cx - 14, cy + 4 + t, cx + 14, cy + 4 + t, col);
     return;
   }
   c.fillRoundRect(cx - w / 2, cy - hh / 2, w, hh, min(10, hh / 2), col);
@@ -66,6 +95,10 @@ void faceDrawEye(int cx, int cy, int side) {
     for (int t = 0; t < 3; t++)
       c.drawLine(cx - 14, cy - 22 - side * 4 + t, cx + 14, cy - 22 + side * 4 + t, col);
   }
+  if (faceMoodNow == MOOD_FOCUSED) {                   // determined brows slanting inwards
+    for (int t = 0; t < 3; t++)
+      c.drawLine(cx - 16, cy - 16 + side * 5 + t, cx + 16, cy - 16 - side * 5 + t, col);
+  }
   if (faceMoodNow == MOOD_SLEEPY) {                    // heavy lid
     c.fillRect(cx - w / 2, cy - hh / 2, w, hh / 2, ST77XX_BLACK);
   }
@@ -73,10 +106,21 @@ void faceDrawEye(int cx, int cy, int side) {
 
 void faceDraw() {
   faceCanvas.fillScreen(ST77XX_BLACK);
-  int dx = (int)(faceLookX * 22);
-  int dy = (int)(faceLookY * 12);
-  faceDrawEye(50 + dx, 40 + dy, -1);
-  faceDrawEye(110 + dx, 40 + dy, 1);
+  if (millis() < faceTextUntilMs) {
+    faceCanvas.setTextColor(faceEyeColor);
+    faceCanvas.setTextSize(1);
+    faceCanvas.setCursor(4, 22); faceCanvas.print(faceTextLine1);
+    faceCanvas.setCursor(4, 48); faceCanvas.print(faceTextLine2);
+  } else {
+    int dx = (int)(faceLookX * 22);
+    int dy = (int)(faceLookY * 12);
+    faceDrawEye(50 + dx, 40 + dy, -1);
+    faceDrawEye(110 + dx, 40 + dy, 1);
+    if (faceMoodNow == MOOD_ASLEEP && (millis() / 700) % 2) {   // a little z
+      faceCanvas.setTextColor(faceEyeColor);
+      faceCanvas.setCursor(140, 6); faceCanvas.print("z");
+    }
+  }
   tft.drawRGBBitmap(0, 0, faceCanvas.getBuffer(), 160, 80);
 }
 
@@ -90,7 +134,8 @@ void faceUpdate() {
   faceLookY += (faceLookTargetY - faceLookY) * 0.25;
 
   // Blink by itself every 2 to 6 seconds.
-  if (!faceBlinking && now > faceNextBlinkMs && faceMoodNow != MOOD_DIZZY) faceBlink();
+  bool canBlink = faceMoodNow != MOOD_DIZZY && faceMoodNow != MOOD_LOVE && faceMoodNow != MOOD_ASLEEP;
+  if (!faceBlinking && now > faceNextBlinkMs && canBlink) faceBlink();
   if (faceBlinking) {
     float t = (now - faceBlinkStartMs) / 160.0;   // a blink takes 160 ms
     if (t >= 1) { faceBlinking = false; faceOpen = 1; faceNextBlinkMs = now + random(2000, 6000); }

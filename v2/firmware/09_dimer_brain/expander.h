@@ -9,7 +9,7 @@
 #define EXP_REG_OUTPUT  0x01
 #define EXP_REG_CONFIG  0x03
 
-uint8_t expOutputBits = 0x00;   // what we last wrote to the output pins
+uint8_t expOutputBits = 0x00;   // what the output pins really are (only changed when a write succeeds)
 bool expanderOk = false;
 
 bool expWriteReg(uint8_t reg, uint8_t value) {
@@ -30,32 +30,26 @@ int expReadReg(uint8_t reg) {           // returns -1 if the chip did not answer
 // Call once in setup(). Order from the pin map: outputs low first, then the pin directions.
 bool expanderBegin() {
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, 100000);
+  Wire.setTimeOut(20);                  // never hang the robot waiting for the chip
   expOutputBits = 0x00;
   expanderOk = expWriteReg(EXP_REG_OUTPUT, 0x00) && expWriteReg(EXP_REG_CONFIG, 0xEC);
   return expanderOk;
 }
 
-void expSetPin(uint8_t pin, bool high) {
-  if (high) expOutputBits |= (1 << pin);
-  else      expOutputBits &= ~(1 << pin);
-  expWriteReg(EXP_REG_OUTPUT, expOutputBits);
+// Sets one output pin. Returns false (and changes nothing we remember) if the chip did not answer.
+bool expSetPin(uint8_t pin, bool high) {
+  uint8_t bits = high ? (expOutputBits | (1 << pin)) : (expOutputBits & ~(1 << pin));
+  if (bits == expOutputBits) return true;
+  if (!expWriteReg(EXP_REG_OUTPUT, bits)) return false;
+  expOutputBits = bits;
+  return true;
 }
 
-// Edge sensors: true means "no table under this sensor".
-// If the chip does not answer we also say true, so the robot stops instead of driving off.
-bool edgeLeftNoTable() {
-  int v = expReadReg(EXP_REG_INPUT);
-  if (v < 0) return true;
-  return v & (1 << EXP_EDGE_FL);
-}
-bool edgeRightNoTable() {
-  int v = expReadReg(EXP_REG_INPUT);
-  if (v < 0) return true;
-  return v & (1 << EXP_EDGE_FR);
-}
+bool expGetPin(uint8_t pin) { return expOutputBits & (1 << pin); }
 
-// Reads both edge sensors with one question to the chip (faster than asking twice).
-// Returns false if the chip did not answer; then both are set to true, so the robot stops.
+// Reads both edge sensors with one question to the chip.
+// true = "no table under this sensor". If the chip does not answer, both are true
+// (so the robot stops instead of driving off) and the function returns false.
 bool edgesRead(bool &left, bool &right) {
   int v = expReadReg(EXP_REG_INPUT);
   if (v < 0) { left = right = true; return false; }
@@ -63,3 +57,6 @@ bool edgesRead(bool &left, bool &right) {
   right = v & (1 << EXP_EDGE_FR);
   return true;
 }
+
+bool edgeLeftNoTable()  { bool l, r; edgesRead(l, r); return l; }
+bool edgeRightNoTable() { bool l, r; edgesRead(l, r); return r; }

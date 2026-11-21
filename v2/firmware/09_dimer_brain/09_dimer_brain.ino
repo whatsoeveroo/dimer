@@ -1,24 +1,26 @@
-// Lesson 9: Dimer's brain - the real robot program.
+// Lesson 9: Dimer's brain - the real robot program (simple version, no camera or Wi-Fi).
+// For the full version with camera, phone control and more, see 10_dimer_plus.
 //
 // Dimer is always in one "state" (a mode). Each state knows what to do and when to move on:
 //
 //   IDLE    sits still, looks around, blinks. After a while -> WANDER (or SLEEP if bored)
 //   WANDER  drives forward on a gentle curve for a few seconds -> IDLE
-//   EDGE    an edge sensor saw no table: stop, back up, turn away -> IDLE
+//   EDGE    an edge sensor saw no table: stop, back up until both sensors see table, turn away -> IDLE
+//   STUCK   kept finding edges (or could not back away): stays still until picked up
 //   LIFTED  both sensors see no table for a moment = someone picked it up: tracks stop -> IDLE when put down
 //   NOTICE  heard a clap: looks up at you, chirps -> IDLE
 //   SLEEP   nothing happened for 2 minutes: eyes half shut, head down. A clap wakes it.
 //
 // The loop() below runs about 100 times a second. Every time it:
 //   1) reads the edge sensors (safety first),
-//      (the tracks speed up gently but always stop instantly)
 //   2) does a small step of the current state,
-//   3) updates the face and the head.
+//   3) updates the tracks (they speed up gently but always stop instantly), the face and the head.
 // Nothing in the loop waits long (no long delay()), so the edge sensors are always being watched.
+// The microphone and the speaker work in the background.
 //
 // All the numbers you tuned in lessons 2-7 are in the dimer_settings.h tab.
 
-#include "dimer_settings.h"
+#include "dimer_config.h"
 #include "expander.h"
 #include "motors.h"
 #include "tilt.h"
@@ -26,17 +28,17 @@
 #include "sound.h"
 #include "mic.h"
 
-enum State { IDLE, WANDER, EDGE_BACK, EDGE_TURN, LIFTED, NOTICE, SLEEP, BROKEN };
-const char *stateNames[] = { "IDLE", "WANDER", "EDGE_BACK", "EDGE_TURN", "LIFTED", "NOTICE", "SLEEP", "BROKEN" };
+enum State { IDLE, WANDER, EDGE_BACK, EDGE_TURN, STUCK, LIFTED, NOTICE, SLEEP, BROKEN };
+const char *stateNames[] = { "IDLE", "WANDER", "EDGE_BACK", "EDGE_TURN", "STUCK", "LIFTED", "NOTICE", "SLEEP", "BROKEN" };
 
 State state = IDLE;
 unsigned long stateStartMs = 0;    // when we entered the state
 unsigned long stateLengthMs = 0;   // how long we plan to stay
 unsigned long lastFunMs = 0;       // last time something happened (for falling asleep)
-unsigned long bothEdgesSinceMs = 0, onTableSinceMs = 0, quietSinceMs = 0, nextGlanceMs = 0;
+unsigned long bothEdgesSinceMs = 0, clearSinceMs = 0, nextGlanceMs = 0;
 int turnDirection = 1;             // 1 = turn right, -1 = turn left
-int wanderLeft = 0, wanderRight = 0;
-int edgeCountL = 0, edgeCountR = 0;    // readings in a row that saw no table
+int edgeCountL = 0, edgeCountR = 0;      // readings in a row that saw no table
+unsigned long edgeTimes[4] = {0, 0, 0, 0};  // when the last 4 edges happened (to notice being stuck)
 bool micOk = false;
 
 const unsigned long BORED_AFTER_MS = 120000;   // 2 minutes
@@ -45,6 +47,7 @@ void goTo(State s, unsigned long lengthMs) {
   state = s;
   stateStartMs = millis();
   stateLengthMs = lengthMs;
+  clearSinceMs = 0;
   Serial.print("-> ");
   Serial.println(stateNames[s]);
 }
@@ -63,24 +66,34 @@ void startIdle() {
 
 void startWander() {
   int curve = random(-30, 31);                  // a little left or right
-  wanderLeft = DRIVE_SPEED + curve;
-  wanderRight = DRIVE_SPEED - curve;
   faceMood(MOOD_NORMAL);
   faceLook(curve / 40.0, 0.2);                  // look where we are heading
-  driveSmooth(wanderLeft, wanderRight);
+  driveSmooth(cfg.driveSpeed + curve, cfg.driveSpeed - curve);
   goTo(WANDER, random(2000, 6000));
+}
+
+void startStuck() {
+  stopMotors();
+  say(SND_SCARED);
+  faceMood(MOOD_SCARED);
+  goTo(STUCK, 0);
 }
 
 void startEdge(bool left, bool right) {
   stopMotors();
+  lastFunMs = millis();
+  // Four edges within 6 seconds: we are in a corner or on a tiny table. Stop and wait for help.
+  for (int i = 3; i > 0; i--) edgeTimes[i] = edgeTimes[i - 1];
+  edgeTimes[0] = millis();
+  if (edgeTimes[3] != 0 && edgeTimes[0] - edgeTimes[3] < 6000) { startStuck(); return; }
+
   say(SND_SCARED);
   faceMood(MOOD_SCARED);
   faceLook(0, 1);                               // look down at the edge
   if (left && !right) turnDirection = 1;        // edge on the left -> turn right
   else if (right && !left) turnDirection = -1;
   else turnDirection = random(2) ? 1 : -1;
-  lastFunMs = millis();
-  goTo(EDGE_BACK, 450);
+  goTo(EDGE_BACK, 1500);                        // back up for at most 1.5 s
 }
 
 void startLifted() {
@@ -122,7 +135,7 @@ void setup() {
   faceMood(MOOD_SLEEPY);
   faceUpdate();
   micOk = micBegin();           // the microphone first: it needs I2S unit 0
-  soundBegin();
+  if (!soundBegin()) Serial.println("Speaker did not start; Dimer will be silent.");
   tiltBegin();
 
   if (!expanderBegin()) {       // without the expander we cannot see edges, so never drive
@@ -146,9 +159,8 @@ void loop() {
 
   if (state == BROKEN) { faceUpdate(); tiltUpdate(); delay(10); return; }
 
-  // 1) Safety: the edge sensors.
-  // An edge only counts when two readings in a row agree (about 10 ms apart), so one
-  // flicker of a sensor does not make Dimer panic. Lost contact with the chip counts at once.
+  // 1) Safety: the edge sensors. An edge only counts when two readings in a row agree
+  //    (about 10 ms apart), so one flicker does not make Dimer panic. Losing the chip counts at once.
   bool rawL, rawR;
   bool chipOk = edgesRead(rawL, rawR);
   edgeCountL = rawL ? edgeCountL + 1 : 0;
@@ -156,25 +168,24 @@ void loop() {
   bool edgeL = edgeCountL >= 2 || !chipOk;
   bool edgeR = edgeCountR >= 2 || !chipOk;
 
+  // Picked up = both sensors see no table for 0.3 s. Not while backing away from an edge:
+  // then both sensors may still hang over it for a moment.
   if (edgeL && edgeR) {
     if (bothEdgesSinceMs == 0) bothEdgesSinceMs = now;
-    if (now - bothEdgesSinceMs > 300 && state != LIFTED) startLifted();
+    if (now - bothEdgesSinceMs > 300 && state != LIFTED && state != EDGE_BACK) startLifted();
   } else {
     bothEdgesSinceMs = 0;
   }
 
-  if (state == WANDER && (edgeL || edgeR)) startEdge(edgeL, edgeR);
+  // Any edge while driving forward or turning: stop and back away.
+  if ((state == WANDER || state == EDGE_TURN) && (edgeL || edgeR)) startEdge(edgeL, edgeR);
 
-  // 2) Listening for a clap. We listen all the time (so old sounds do not pile up),
-  //    but only react while the tracks have been still for a moment and Dimer is quiet.
-  int loudness = micOk ? micLoudness() : 0;
-  if (soundPlaying) quietSinceMs = now;
-  bool still = (state == IDLE || state == SLEEP) && now - stateStartMs > 400;
-  if (still && now - quietSinceMs > 300) {
-    if (loudness > CLAP_LEVEL) {
-      if (state == SLEEP) { faceMood(MOOD_HAPPY); say(SND_HAPPY); }
-      startNotice();
-    }
+  // 2) Claps (the microphone counts them in the background). Ignore Dimer's own sounds.
+  micMuted = soundRecentlyPlayed();
+  int claps = micOk ? micTakeClaps() : 0;
+  if (claps > 0 && (state == IDLE || state == SLEEP)) {
+    if (state == SLEEP) { faceMood(MOOD_HAPPY); say(SND_HAPPY); }
+    startNotice();
   }
 
   // 3) A small step of the current state.
@@ -197,11 +208,16 @@ void loop() {
       break;
 
     case EDGE_BACK:
-      if (now - stateStartMs > 150) driveSmooth(-DRIVE_SPEED, -DRIVE_SPEED);   // a moment's pause, then back up
-      if (stateTimeUp()) {
-        driveSmooth(turnDirection * TURN_SPEED, -turnDirection * TURN_SPEED);
+      if (now - stateStartMs > 150) driveSmooth(-cfg.driveSpeed, -cfg.driveSpeed);  // a moment's pause, then back up
+      // Done when both sensors have seen table for 0.2 s (and we backed at least 0.4 s).
+      if (!edgeL && !edgeR) { if (clearSinceMs == 0) clearSinceMs = now; }
+      else clearSinceMs = 0;
+      if (clearSinceMs != 0 && now - clearSinceMs > 200 && now - stateStartMs > 400) {
+        driveSmooth(turnDirection * cfg.turnSpeed, -turnDirection * cfg.turnSpeed);
         faceLook(turnDirection, 0);
         goTo(EDGE_TURN, random(400, 900));
+      } else if (stateTimeUp()) {
+        startStuck();                                 // backed up 1.5 s and still over an edge
       }
       break;
 
@@ -209,17 +225,17 @@ void loop() {
       if (stateTimeUp()) startIdle();
       break;
 
+    case STUCK:
     case LIFTED:
-      if (!edgeL && !edgeR) {                          // back on the table?
-        if (onTableSinceMs == 0) onTableSinceMs = now;
-        if (now - onTableSinceMs > 1000) {
-          onTableSinceMs = 0;
+      if (!edgeL && !edgeR) {                         // on the table, both sensors happy?
+        if (clearSinceMs == 0) clearSinceMs = now;
+        if (now - clearSinceMs > 1000 && (state == LIFTED || now - stateStartMs > 3000)) {
           say(SND_HAPPY);
           faceMood(MOOD_HAPPY);
           goTo(NOTICE, 1500);
         }
       } else {
-        onTableSinceMs = 0;
+        clearSinceMs = 0;
       }
       break;
 

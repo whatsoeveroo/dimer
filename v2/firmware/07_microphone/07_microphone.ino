@@ -1,10 +1,9 @@
 // Lesson 7: Microphone
-// Prints how loud it is, 10 times a second, with a little bar.
+// Prints how loud it is, 10 times a second, and counts claps (try a double clap).
 // Clap near the robot and note the number: put something a bit lower into CLAP_LEVEL.
 // Tip: Tools > Serial Plotter draws it as a graph.
 // Needs: only the XIAO Sense (the microphone is on the camera board).
 #include "mic.h"
-#include "dimer_settings.h"
 
 void setup() {
   Serial.begin(115200);
@@ -13,10 +12,12 @@ void setup() {
 }
 
 void loop() {
-  int loudest = 0;
-  for (int i = 0; i < 12; i++) loudest = max(loudest, micLoudness());   // about 100 ms of listening
+  delay(100);                            // the microphone listens in the background meanwhile
+  int loudest = micLoudness();           // loudest moment of the last 100 ms
   Serial.print("loudness:");
   Serial.print(loudest);
-  if (loudest > CLAP_LEVEL) Serial.print("   CLAP!");
+  if (loudest > cfg.clapLevel) Serial.print("   loud!");
+  int claps = micTakeClaps();
+  if (claps > 0) { Serial.print("   claps: "); Serial.print(claps); }
   Serial.println();
 }
