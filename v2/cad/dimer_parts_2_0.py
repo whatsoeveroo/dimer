@@ -183,7 +183,7 @@ def motor_ga12_n20():
 
 
 # ---------------- SG90 micro servo ----------------
-def servo_sg90(horn=None, lead=38.0):
+def servo_sg90(horn=None, lead=38.0, horn_only=False):
     """TowerPro-style SG90, 180 degrees. Origin: output shaft axis is +Z through (0,0); Z=0 is the underside of the mounting ears.
     Body runs toward -X; cable leaves the -X end at the bottom. horn: None, "single", "double" or "cross"."""
     cx = -5.9                                    # body centre: shaft is 5.5 mm from the front end
@@ -225,7 +225,9 @@ def servo_sg90(horn=None, lead=38.0):
                     arm = arm.cut(CZ(0.9, 4, cx=4.5 + 2.0 * k, z0=12))
                 h = h.union(arm.rotate((0, 0, 0), (0, 0, 1), a))
         h = h.cut(star(21, 2.5, 2.25, 3.0).translate((0, 0, 10.9))).cut(CZ(2.2, 6, z0=12))
-        pieces += [("horn_" + horn, h, "white"), ("horn_screw", CZ(3.6, 1.0, z0=14.6).union(CZ(1.8, 3.4, z0=11.4)), "steel")]
+        horn_pieces = [("horn_" + horn, h, "white"), ("horn_screw", CZ(3.6, 1.0, z0=14.6).union(CZ(1.8, 3.4, z0=11.4)), "steel")]
+        if horn_only: return part("SG90_horn", horn_pieces)
+        pieces += horn_pieces
     return part("SG90_servo", pieces)
 
 
