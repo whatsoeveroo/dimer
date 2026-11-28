@@ -84,6 +84,9 @@ HORN_TOP_Y = TUB_W_IN / 2 - 2.5 + 14.6 + 0.1   # outer face of the servo horn
 ARM_T = 3.5
 ARM_L_Y = HORN_TOP_Y - 1.0                     # left arm: the horn sits in a 1 mm pocket in its inside face
 ARM_R_Y = -TUB_W / 2 - 6.3 - 0.3 - ARM_T       # right arm, outside the pivot boss with 0.3 mm float
+PIVOT_D = 6.4                                  # shoulder on the pivot boss; the right arm's hole is 6.8
+PIVOT_L = 0.3 + ARM_T + 0.2                    # through the arm plus 0.2 mm end play
+PIVOT_Y0 = -TUB_W / 2 - 6.3 - PIVOT_L          # outer end of the shoulder (the washer sits here)
 IDLER_HUB = TRACK_IN + 4.45
 PLUG_L = 14.0                                  # Dupont housing length
 PCB_BACK = HEAD_X1 - FACE_T - 4.6              # back of the display module's board
@@ -123,7 +126,7 @@ FACE_TOP_SCREWS = [(13.9, HEAD_TOP - 5.6), (-13.9, HEAD_TOP - 5.6)]
 DISPLAY_SCREWS = [(13.9, LCD_Z + 15.4), (-13.9, LCD_Z + 15.4)]
 ARM_SCREWS = [(HEAD_X0 + 4.75, PZ + 14.0), (HEAD_X0 + 4.75, PZ + 21.0)]
 ARM_Z1 = PZ + 25.0
-HOOD_SCREWS = [(EDGE_X - 10.1, 2.6), (EDGE_X - 10.1, -2.6)]
+HOOD_SCREWS = [(EDGE_X - 10.1, 3.4), (EDGE_X - 10.1, -3.4)]
 SERVO_EARS = [PX - 5.9 - 13.75, PX - 5.9 + 13.75]
 STEP_KEYS = [(10.5, 16.0)]                     # x ranges of the bay shell's locating keys under the step
 
@@ -138,7 +141,7 @@ def board_ledge(x0, x1, sy):
 
 def base():
     outer = soft(box(TUB_L, TUB_W, SPLIT_Z - FLOOR_Z, z0=FLOOR_Z), "|Z", 4.0)
-    outer = soft(outer, "<Z", 1.2)
+    outer = P.cham(outer, "<Z", 1.0)                       # chamfer, not a round, on the bed edge
     b = outer.cut(soft(box(TUB_L - 2 * WALL, TUB_W_IN, 40, z0=FLOOR_TOP), "|Z", 2.0))
     for mx, sy in MOTORS:
         sx = 1 if mx > 0 else -1
@@ -161,9 +164,12 @@ def base():
         # idler on the other wall: spacer boss outside (9 mm), M3 clearance, nut pocket 0.6 mm into the wall with a ring round it
         iy = -sy * YI
         boss = ycyl(9.0, IDLER_HUB - 0.3 - TUB_W / 2 + 0.5, mx, AXLE_Z, TUB_W / 2 - 0.5)
+        k = 4.5 * 0.7071                                                # 45 deg keel under the boss: prints without support
+        boss = boss.union(wedge_xz([(mx - k, AXLE_Z - k), (mx + k, AXLE_Z - k), (mx, AXLE_Z - 2 * k)], TUB_W / 2 - 0.5, IDLER_HUB - 0.3))
         if sy > 0: boss = boss.mirror("XZ")
         b = b.union(boss)
         b = b.union(soft(xbox(mx - 4.95, mx + 4.95, iy - sy * 0.1, iy + sy * 2.0, AXLE_Z - 4.5, AXLE_Z + 4.5), "|Y", 1.5))
+        b = b.union(wedge_yz([(iy, AXLE_Z - 4.4), (iy + sy * 2.0, AXLE_Z - 4.4), (iy, AXLE_Z - 6.5)], mx - 4.95, mx + 4.95))   # 45 deg under the nut ring
         b = b.cut(ycyl(M3_CLEAR, IDLER_HUB + 2 - YI + 3, mx, AXLE_Z, -(IDLER_HUB + 1.0) if sy > 0 else YI - 3))
         b = b.cut(hexagon_y(5.7, min(iy - sy * 0.6, iy + sy * 2.1), max(iy - sy * 0.6, iy + sy * 2.1), mx, AXLE_Z))
     # board ledges (not under the left motor bar, which carries the board there, nor at the pillar)
@@ -177,16 +183,17 @@ def base():
     for x, y in FRONT_SCREWS:
         sy = 1 if y > 0 else -1
         blk = xbox(x - 3.0, XI + 0.1, y - sy * 3.0, sy * (YI + 0.1), SPLIT_Z - 9, SPLIT_Z)
-        blk = blk.union(wedge_xz([(XI, SPLIT_Z - 9), (x - 3.0, SPLIT_Z - 9), (XI, SPLIT_Z - 14)], min(y - sy * 3, sy * YI), max(y - sy * 3, sy * YI)))
+        blk = blk.union(wedge_xz([(XI, SPLIT_Z - 9), (x - 3.0, SPLIT_Z - 9), (XI, SPLIT_Z - 15.2)], min(y - sy * 3, sy * YI), max(y - sy * 3, sy * YI)))
         b = b.union(blk).cut(pilot(x, y, SPLIT_Z, 8))
     # rear tab, with a gusset under it
     rx, ry = REAR_TAB
     tab = soft(xbox(-TUB_L / 2 - 6.0, -TUB_L / 2 + 0.1, ry - 3.8, ry + 3.8, SPLIT_Z - 6, SPLIT_Z), "|Z", 1.5)
-    tab = tab.union(wedge_xz([(-TUB_L / 2, SPLIT_Z - 6), (-TUB_L / 2 - 6.0, SPLIT_Z - 6), (-TUB_L / 2, SPLIT_Z - 12)], ry - 1.0, ry + 1.0))
+    tab = tab.union(wedge_xz([(-TUB_L / 2, SPLIT_Z - 6), (-TUB_L / 2 - 6.0, SPLIT_Z - 6), (-TUB_L / 2, SPLIT_Z - 12)], ry - 3.8, ry + 3.8))   # full-width gusset
     b = b.union(tab).cut(pilot(rx, ry, SPLIT_Z, 6))
     # front wall: bosses for the shovel screws, slot for the edge-sensor wires
     for y in (-5, 5):
-        b = b.union(xbox(XI - 4.0, XI + 0.1, y - 3.0, y + 3.0, 9.0, 15.0)).cut(xcyl(M2_PILOT, 6.5, y, 12, XI - 4.0 + 0.5))
+        b = b.union(xbox(XI - 4.0, XI + 0.1, y - 3.0, y + 3.0, 9.0, 15.0)).union(wedge_xz([(XI + 0.1, 9.1), (XI - 4.0, 9.1), (XI + 0.1, 5.0)], y - 3.0, y + 3.0))
+        b = b.cut(xcyl(M2_PILOT, 8.0, y, 12, XI - 5.0))     # pilot runs through the boss: the screw tip never bottoms
     b = b.cut(soft(xbox(XI - 1, XI + WALL + 1, -6, 6, 17.0, 23.5), "|X", 1.5))
     # rear wall: lower part of the USB-C opening
     ux, uy = board_to_robot(*USB_C_XY)
@@ -231,7 +238,11 @@ def bay_shell():
     for ex in SERVO_EARS:
         s = s.union(soft(xbox(ex - 3.0, ex + 3.0, TUB_W / 2 - 0.1, TUB_W / 2 + 2.0, PZ - 4.0, PZ + 4.0), "|Y", 1.0)).cut(xbox(PX - 5.9 - 11.45, PX - 5.9 + 11.45, YI - 1.0, TUB_W / 2 + 2.3, PZ - 6.15, BAY_TOP + 1))
         s = s.cut(ycyl(M2_PILOT, WALL + 3.0, ex, PZ, YI - 0.5))
-    s = s.union(ycyl(10, 6.6, PX, PZ, -TUB_W / 2 - 6.3).cut(ycyl(2.5, 12, PX, PZ, -TUB_W / 2 - 8)))   # right pivot boss, M3 self-tapping
+    # right pivot boss with a 6.4 mm shoulder through the arm: the M3 screw clamps the shoulder, not the arm, so the arm turns freely
+    k = 5.0 * 0.7071
+    pv = ycyl(10, 6.6, PX, PZ, -TUB_W / 2 - 6.3).union(ycyl(PIVOT_D, PIVOT_L, PX, PZ, -TUB_W / 2 - 6.3 - PIVOT_L))
+    pv = pv.union(wedge_xz([(PX - k, PZ + k), (PX + k, PZ + k), (PX, PZ + 2 * k)], -TUB_W / 2 - 6.3, -TUB_W / 2 + 0.1).intersect(xbox(-60, 60, -40, 0, 0, BAY_TOP)))   # keel, stops at the top rim: prints upside down without support
+    s = s.union(pv).cut(ycyl(2.5, 14, PX, PZ, -TUB_W / 2 - 6.3 - PIVOT_L - 1))
     # rear wall: USB-C opening (upper part), switch slot open at the bottom so the shell drops over the lever, light window
     ux, uy = board_to_robot(*USB_C_XY); sx_, sy_ = board_to_robot(*SWITCH_XY)
     s = s.cut(soft(box(WALL + 2, 12.5, 7.0, cx=-XI - WALL / 2, cy=uy, z0=DECK_Z + 1.6 + 1.63 - 3.5), "|X", 2.0))
@@ -244,7 +255,9 @@ def bay_shell():
         s = s.union(xbox(2.4, XS + 0.1, y0, y1, lz0, lz1)).union(wedge_xz([(XS + 0.1, lz1), (XS - 3.5, lz1), (XS + 0.1, lz1 + 3.5)], y0, y1))
     # rear tab (3 mm, 7.6 wide) and the two front screws through the step plate (pan heads, no countersink)
     rx, ry = REAR_TAB
-    s = s.union(soft(xbox(-TUB_L / 2 - 6.0, -TUB_L / 2 + 0.1, ry - 3.8, ry + 3.8, SPLIT_Z, SPLIT_Z + 3.0), "|Z", 1.5)).cut(clear_z(rx, ry, SPLIT_Z, SPLIT_Z + 3.0))
+    s = s.union(soft(xbox(-TUB_L / 2 - 6.0, -TUB_L / 2 + 0.1, ry - 4.2, ry + 4.2, SPLIT_Z, SPLIT_Z + 3.0), "|Z", 1.5)).cut(clear_z(rx, ry, SPLIT_Z, SPLIT_Z + 3.0))
+    for g0, g1 in ((ry - 4.2, ry - 2.2), (ry + 2.2, ry + 4.2)):                # gussets either side of the screw head (support when printed upside down)
+        s = s.union(wedge_xz([(-TUB_L / 2 + 0.1, SPLIT_Z + 2.9), (-TUB_L / 2 - 6.0, SPLIT_Z + 2.9), (-TUB_L / 2 + 0.1, SPLIT_Z + 9.0)], g0, g1))
     for x, y in FRONT_SCREWS:
         s = s.cut(clear_z(x, y, SPLIT_Z, SPLIT_Z + STEP_T))
     # locating keys that drop 2.5 mm inside the base walls (0.25 mm clearance), so the shell cannot shift on its screws
@@ -266,7 +279,7 @@ def bay_shell():
 
 def bay_lid():
     lid = soft(xbox(-TUB_L / 2, XS + WALL, -TUB_W / 2, TUB_W / 2, BAY_TOP, BAY_TOP + LID_T), "|Z", 4.0)
-    lid = soft(lid, ">Z", 1.0)
+    lid = P.cham(lid, ">Z", 0.8)
     for x, y in LID_SCREWS:
         lid = lid.cut(clear_z(x, y, BAY_TOP, BAY_TOP + LID_T))
     for gx in range(4):                                                       # vents over the boost converter: 2 mm slots, 2 mm webs
@@ -282,7 +295,7 @@ def bay_lid():
 def head_body():
     hx = (HEAD_X0 + HEAD_X1 - FACE_T) / 2
     shell = soft(box(HEAD_L - FACE_T, HEAD_W, HEAD_H, cx=hx, z0=HEAD_Z), "|X", 6.0)
-    shell = soft(shell, "<X", 2.5)
+    shell = P.cham(shell, "<X", 1.5)
     h = shell.cut(soft(xbox(HEAD_X0 + 2, HEAD_X1, -HEAD_W / 2 + 2, HEAD_W / 2 - 2, HEAD_Z + 2, HEAD_TOP - 2), "|X", 4.0))   # inner round = outer 6 - wall 2: 2 mm all round
     # speaker grille (1.5 mm holes, 1.7 mm webs) and the cup that locates the speaker (1.75 mm ring)
     for gx in (-6.4, -3.2, 0, 3.2, 6.4):
@@ -302,10 +315,14 @@ def head_body():
     for y, z in FACE_TOP_SCREWS:
         sy = 1 if y > 0 else -1
         h = h.union(xbox(HEAD_X1 - 8.5, HEAD_X1 - FACE_T, sy * 11.0, sy * (HEAD_W / 2 - 1.9), z - 3.0, HEAD_TOP - 1.9))
+        hb_ = HEAD_TOP - 1.9 - (z - 3.0)                                 # 45 deg behind the boss (the head prints back-down)
+        h = h.union(wedge_xz([(HEAD_X1 - 8.4, z - 3.0), (HEAD_X1 - 8.4, HEAD_TOP - 1.8), (HEAD_X1 - 8.4 - hb_, HEAD_TOP - 1.8)], min(sy * 11.0, sy * (HEAD_W / 2 - 1.9)), max(sy * 11.0, sy * (HEAD_W / 2 - 1.9))))
         h = h.cut(xcyl(M2_PILOT, 7.5, y, z, HEAD_X1 - FACE_T - 6.5))
     # bridge on the floor that takes the face's tongue (the display stands on the tongue)
     tz0 = HEAD_Z + 2.0
-    h = h.union(xbox(HEAD_X1 - 14.5, HEAD_X1 - 9.0, -8.3, 8.3, tz0 - 0.1, tz0 + TONGUE_T + 0.35 + 2.2))
+    bt = tz0 + TONGUE_T + 0.35 + 2.2
+    h = h.union(xbox(HEAD_X1 - 14.5, HEAD_X1 - 9.0, -8.3, 8.3, tz0 - 0.1, bt))
+    h = h.union(wedge_xz([(HEAD_X1 - 14.4, tz0 - 0.1), (HEAD_X1 - 14.4, bt), (HEAD_X1 - 14.4 - (bt - tz0), tz0 - 0.1)], -8.3, 8.3))   # 45 deg ramp behind the bridge
     h = h.cut(xbox(HEAD_X1 - 15, HEAD_X1 - 8.5, -6.25, 6.25, tz0 - 0.05, tz0 + TONGUE_T + 0.35))
     # inside pads behind the arm screws, above the speaker, on both sides
     for sy in (-1, 1):
@@ -321,7 +338,7 @@ def head_body():
 
 def head_face():
     f = soft(xbox(HEAD_X1 - FACE_T, HEAD_X1, -HEAD_W / 2, HEAD_W / 2, HEAD_Z, HEAD_TOP), "|X", 6.0)
-    f = soft(f, ">X", 1.0)
+    f = P.cham(f, ">X", 0.8)
     f = f.cut(soft(box(6, 23, 12, cx=HEAD_X1 - 1, cy=0.5, z0=LCD_Z - 6), "|X", 1.0))      # display window (display mounted upside down)
     f = f.cut(xcyl(8.0, 6, 0, CAM_Z, HEAD_X1 - 4))                                   # camera window
     f = f.cut(xcyl(1.5, 6, 7.75, CAM_Z, HEAD_X1 - 4))                                # microphone hole
@@ -353,10 +370,11 @@ def head_arm(sy):
     """separate arm, printed flat: pivot disc, a 3.5 mm plate to the head side, and a block screwed to the head
     with 2 x M2 x 8 (heads in pockets). Left (sy=1): the servo horn sits in a pocket in its inside face.
     Right (sy=-1): turns on an M3 x 10 in the bay shell's pivot boss."""
+    t = ARM_T + (1.5 if sy > 0 else 0)                         # left arm 5 mm: 4.4 mm of thread for the horn screws, outer face stays flat
     y_in = ARM_L_Y if sy > 0 else ARM_R_Y + ARM_T              # face toward the body
-    y_out = y_in + sy * ARM_T
+    y_out = y_in + sy * t
     ya, yb = min(y_in, y_out), max(y_in, y_out)
-    a = ycyl(12, ARM_T, PX, PZ, ya).union(xbox(PX, HEAD_X0 + 9.2, ya, yb, PZ - 6, PZ + 6))
+    a = ycyl(12, t, PX, PZ, ya).union(xbox(PX, HEAD_X0 + 9.2, ya, yb, PZ - 6, PZ + 6))
     hb = sy * HEAD_W / 2
     blk = xbox(HEAD_X0 + 0.3, HEAD_X0 + 9.2, min(hb, y_out), max(hb, y_out), PZ - 6, ARM_Z1)
     a = a.union(blk)
@@ -367,13 +385,14 @@ def head_arm(sy):
         pocket_end = hb + sy * 3.0                                      # leaves 3 mm of block under the screw head
         a = a.cut(ycyl(M2_HEAD, abs(y_out - pocket_end) + 1, x, z, min(pocket_end, y_out + sy * 1)))
     if sy > 0:
-        a = a.cut(ycyl(4.2, ARM_T + 2, PX, PZ, ya - 1))                  # access to the horn's centre screw
+        a = a.cut(ycyl(4.2, t + 2, PX, PZ, ya - 1))                  # access to the horn's centre screw
         hub = ycyl(7.6, 1.0, PX, PZ, ya - 0.01).union(xbox(PX, PX + 15.5, ya - 0.01, ya + 1.0, PZ - 3.3, PZ + 3.3)).union(ycyl(4.4, 1.0, PX + 15.5, PZ, ya - 0.01))
         a = a.cut(hub)                                                  # pocket for the horn
+        # the horn screws come from the servo side, through the horn into the arm
         for hx_ in (6.5, 10.5):
-            a = a.cut(ycyl(M2_PILOT, ARM_T + 2, PX + hx_, PZ, ya - 1))
+            a = a.cut(ycyl(M2_PILOT, ARM_T + 4, PX + hx_, PZ, ya - 1))
     else:
-        a = a.cut(ycyl(M3_CLEAR, ARM_T + 2, PX, PZ, ya - 1))
+        a = a.cut(ycyl(PIVOT_D + 0.4, ARM_T + 2, PX, PZ, ya - 1))                 # turns on the boss's shoulder
     return a
 
 
@@ -405,15 +424,17 @@ def shovel():
 
 def sensor_hood():
     """1.6 mm box over both sensors' plugs; the wires leave through a window high in its back"""
-    z0, z1 = EDGE_Z + 1.6 + 0.05, EDGE_Z + 1.6 + 2.5 + PLUG_L + 4.0 + 0.4 + 1.8
+    z0, z1 = EDGE_Z + 1.6 + 0.3, EDGE_Z + 1.6 + 2.5 + PLUG_L + 4.0 + 0.4 + 1.8
     outer = soft(xbox(EDGE_X - 7.3, EDGE_X + 7.3, -5.0, 5.0, z0, z1), "|Z", 1.0)
     h = outer.cut(xbox(EDGE_X - 5.5, EDGE_X + 5.5, -3.2, 3.2, z0 - 1, z1 - 1.8))
     h = h.cut(soft(xbox(EDGE_X - 8, EDGE_X - 5, -3.0, 3.0, z1 - 9.0, z1 - 2.6), "|X", 1.0))
-    foot = soft(xbox(EDGE_X - 13.1, EDGE_X - 7.2, -6.2, 6.2, EDGE_Z, EDGE_Z + 3.0), "|Z", 1.0)
+    foot = soft(xbox(EDGE_X - 13.1, EDGE_X - 7.2, -8.0, 8.0, EDGE_Z, EDGE_Z + 3.0), "|Z", 1.0)
+    for g0, g1 in ((-8.0, -5.8), (-1.0, 1.0), (5.8, 8.0)):              # three gusset webs beside the screw heads: the hood prints top-down
+        foot = foot.union(wedge_xz([(EDGE_X - 7.2, EDGE_Z + 2.9), (EDGE_X - 13.1, EDGE_Z + 2.9), (EDGE_X - 7.2, EDGE_Z + 8.8)], g0, g1))
     h = h.union(foot)
     for x, y in HOOD_SCREWS:
         h = h.cut(clear_z(x, y, EDGE_Z, EDGE_Z + 3.0))
-        h = h.cut(zcyl(M2_HEAD, 10, x, y, EDGE_Z + 3.0))                  # room for the screw head and driver
+        h = h.cut(zcyl(M2_HEAD, 10, x, y, EDGE_Z + 3.0))                  # room for the screw head and driver, between the webs
     return h
 
 
@@ -517,8 +538,10 @@ for i, (x, y) in enumerate(LID_SCREWS):
 for i, ex in enumerate(SERVO_EARS):
     sc(M2, 8, (ex, TUB_W_IN / 2 - 2.5, PZ), "+y", "screw_servo_ear_%d" % i)
 for i, hx in enumerate((6.5, 10.5)):
-    sc(M2, 5, (PX + hx, ARM_L_Y + ARM_T, PZ), "-y", "screw_horn_%d" % i, tilt=True)
-sc(M3, 10, (PX, ARM_R_Y, PZ), "+y", "screw_head_pivot")
+    sc(M2, 6, (PX + hx, HORN_TOP_Y - 1.6, PZ), "+y", "screw_horn_%d" % i, tilt=True)   # from the servo side, through the horn
+sc(M3, 10, (PX, PIVOT_Y0 - 0.5, PZ), "+y", "screw_head_pivot")
+put("screws", "washer_head_pivot", Node("M3 washer", [Leaf("washer", ycyl(7.0, 0.5, 0, 0, 0).cut(ycyl(3.2, 2, 0, 0, -1)), P.COL["steel"])]), T(PX, PIVOT_Y0 - 0.5, PZ), "M3 washer (7 mm), under the pivot screw head")
+SCREW_COUNT["M3 washer"] = 1
 for sy, nm in ((1, "left"), (-1, "right")):
     for i, (x, z) in enumerate(ARM_SCREWS):
         sc(M2, 8, (x, sy * (HEAD_W / 2 + 3.0), z), "-y" if sy > 0 else "+y", "screw_arm_%s_%d" % (nm, i), tilt=True)
@@ -534,7 +557,7 @@ for i, sy in enumerate((-1, 1)):
     sc(M3, 8, (EDGE_X, sy * (EDGE_Y - 10), EDGE_Z + 1.6), "-z", "screw_edge_sensor_%d" % i)
     nut("nut_edge_sensor_%d" % i, T(EDGE_X, sy * (EDGE_Y - 10), 6.05) * R(RX, 90))
 for i, (x, y) in enumerate(HOOD_SCREWS):
-    sc(M2, 6, (x, y, EDGE_Z + 3.0), "-z", "screw_hood_%d" % i)
+    sc(M2, 8, (x, y, EDGE_Z + 3.0), "-z", "screw_hood_%d" % i)
 
 # ---------------- printed pieces ----------------
 def tilted(fn): return lambda: fn().rotate((PX, 0, PZ), (PX, 1, PZ), -TILT)

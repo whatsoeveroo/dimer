@@ -16,7 +16,7 @@ EXPLODE = {
     "shell_2_2_sensor_hood": (26, 0, 36), "power_board": (0, 0, 32), "plug_J": (0, 0, 32), "plug_battery": (0, 0, 32), "battery": (0, 0, 8),
     "track_left": (0, 22, 0), "track_right": (0, -22, 0), "motor_": (0, 0, 10),
     "screw_motor_bar": (0, 0, 30), "screw_board": (0, 0, 40), "screw_step": (0, 0, 72), "screw_rear_tab": (0, 0, 72), "screw_lid": (0, 0, 108),
-    "screw_servo_ear": (0, 0, 62), "screw_horn": (0, 30, 74), "screw_head_pivot": (0, -30, 74), "screw_arm_left": (0, 30, 74), "screw_arm_right": (0, -30, 74),
+    "screw_servo_ear": (0, 0, 62), "screw_horn": (0, 30, 74), "screw_head_pivot": (0, -30, 74), "washer_head_pivot": (0, -30, 74), "screw_arm_left": (0, 30, 74), "screw_arm_right": (0, -30, 74),
     "screw_face_top": (44, 0, 74), "screw_display_bracket": (14, 0, 74), "screw_amp": (0, 0, 74), "screw_shovel": (36, 0, 0),
     "screw_edge_sensor": (26, 0, 22), "nut_edge_sensor": (26, 0, -6), "screw_hood": (26, 0, 44), "screw_idler_left": (0, 34, 0), "screw_idler_right": (0, -34, 0),
 }
