@@ -315,8 +315,9 @@ def display_st7735_096():
 
 
 # ---------------- MAX98357A I2S amplifier breakout ----------------
-def amp_max98357a():
-    """Origin: board centre, Z=0 underside. Speaker terminal block at +Y, 7-pin header along the -Y edge, pins up."""
+def amp_max98357a(terminal=True):
+    """Origin: board centre, Z=0 underside. Speaker terminal block at +Y, 7-pin header along the -Y edge, pins up.
+    terminal=False: the block is left off (it ships loose) and the speaker leads are soldered to its pads."""
     pcb = fil(B(17.8, 19.3, 1.6), "|Z", 0.8)
     pcb = pcb.cut(CZ(2.5, 4, cx=-6.4, cy=6.4, z0=-1)).cut(CZ(2.5, 4, cx=6.4, cy=6.4, z0=-1))
     t = 1.6
@@ -333,6 +334,7 @@ def amp_max98357a():
         pieces += [("%s_%d" % (n, i), s, c) for n, s, c in smd(x, y, t, k)]
     for n, s, c in header_row(7, up=6.0, down=3.0, tag="header_7"):
         pieces.append((n, s.translate((0, -7.8, t)), c))
+    if not terminal: pieces = [q for q in pieces if not q[0].startswith("terminal")]
     return part("MAX98357A_amplifier", pieces)
 
 
@@ -366,7 +368,7 @@ def tcrt5000_module():
 
 
 # ---------------- 1S LiPo 803040, 1000 mAh, with protection board and JST PH plug ----------------
-def lipo_803040():
+def lipo_803040(leads=True):
     """Origin: centre of the footprint, Z=0 underside. 40 x 30 x 8 mm pouch; the sealed end with the folded protection
     board is at -X and the leads leave from there; the JST PH 2.0 plug sits 15 mm behind the cell."""
     L, W, T = 40.0, 30.0, 8.0
@@ -380,9 +382,11 @@ def lipo_803040():
     red = wire_path([(x0 + 0.2, 1.2, T / 2), (x0 - 6, 1.2, T / 2), (x0 - 12, 1.0, 4.0)], 1.1)
     blk = wire_path([(x0 + 0.2, -1.2, T / 2), (x0 - 6, -1.2, T / 2), (x0 - 12, -1.0, 4.0)], 1.1)
     plug = fil(XB(x0 - 16.5, x0 - 12.0, -3.0, 3.0, 1.6, 6.4), "|X", 0.3).cut(XB(x0 - 17, x0 - 15.0, -2.4, 2.4, 2.4, 5.6))
-    return part("LiPo_803040_1000mAh", [("pouch_cell", cell, "pouch"), ("pouch_seal", seal_flaps, "pouch"), ("protection_board", pcm, "pcb_green"),
-                                         ("kapton_wrap", tape, "kapton"), ("label", label, "white"), ("lead_red", red, "red"), ("lead_black", blk, "black"),
-                                         ("jst_ph2_plug", plug, "white")])
+    pieces = [("pouch_cell", cell, "pouch"), ("pouch_seal", seal_flaps, "pouch"), ("protection_board", pcm, "pcb_green"),
+              ("kapton_wrap", tape, "kapton"), ("label", label, "white")]
+    if leads:                     # leads=False: the assembly routes the leads itself, up to the board's socket
+        pieces += [("lead_red", red, "red"), ("lead_black", blk, "black"), ("jst_ph2_plug", plug, "white")]
+    return part("LiPo_803040_1000mAh", pieces)
 
 
 # ---------------- 20 mm 8 ohm 1 W speaker with leads ----------------
@@ -485,3 +489,25 @@ if __name__ == "__main__":
         write_step(node, path)
         nf = sum(len(l.shape.Faces()) for l in node.children)
         print("%-40s %3d solids %6d faces %7.0f kB" % (node.name, len(node.children), nf, os.path.getsize(path) / 1024))
+
+
+# ---------------- wiring: plug housings and leads (to show the room they need) ----------------
+def dupont_row(n, pitch=2.54, length=14.0, along="x", wire=4.0):
+    """female Dupont housings sitting on an n-pin header. Origin: centre of the row on the header strip's top face; housings run +Z."""
+    L = pitch * n
+    h = None
+    for i in range(n):
+        o = -L / 2 + pitch / 2 + pitch * i
+        b = B(2.4, 2.4, length, cx=o if along == "x" else 0, cy=0 if along == "x" else o)
+        h = b if h is None else h.union(b)
+    wires = None
+    for i in range(n):
+        o = -L / 2 + pitch / 2 + pitch * i
+        w = CZ(1.2, wire, cx=o if along == "x" else 0, cy=0 if along == "x" else o, z0=length)
+        wires = w if wires is None else wires.union(w)
+    return part("dupont_%dpin" % n, [("housings", h, "black"), ("wire_ends", wires, "red")])
+
+def jst_ph_plug():
+    """JST PH 2.0 two-pin plug, seated in a vertical B2B-PH socket. Origin: centre of the socket floor; the leads leave +Z."""
+    body = fil(XB(-2.9, 2.9, -2.0, 2.0, 1.0, 9.5), "|Z", 0.3)
+    return part("jst_ph_plug", [("housing", body, "white")])
