@@ -1,0 +1,555 @@
+// Lesson 10: Dimer Plus - the full robot, using everything the XIAO ESP32S3 Sense can do.
+//
+// The XIAO has two processor cores. They split the work:
+//   core 1 (this file's loop, ~100 times a second): safety, decisions, tracks, face, head
+//   core 0 (background tasks): camera vision, microphone, sound, Wi-Fi web page, talking to the other Dimer
+//
+// What Dimer does:
+//   - Wanders the table and never drives off it (edge sensors), backs away and turns from edges
+//   - Notices movement with the camera: its eyes follow you, and it turns to look
+//   - Chases a coloured ball (teach it the colour from the phone page), and is delighted when it gets there
+//   - Hears claps: 1 clap = "yes?", 2 claps = dance, 3 claps = good night
+//   - Gets tired over time (energy), and sleeps when tired or when the room goes dark
+//   - Squeaks when picked up, and is happy when put back down
+//   - Greets the other Dimer when it comes near, and they dance together
+//   - Phone control: join its Wi-Fi, open http://192.168.4.1 for camera, joystick, buttons and settings
+//   - Wireless uploads: Tools > Port shows it as a network port (password dimer1234)
+//
+// Before uploading: Tools > PSRAM > "OPI PSRAM" (the camera needs it).
+// Your tuned numbers from lessons 2-7 go in the dimer_settings.h tab, or tune them from the phone.
+
+#include "dimer_config.h"
+#include "store.h"
+#include "expander.h"
+#include "motors.h"
+#include "tilt.h"
+#include "face.h"
+#include "sound.h"
+#include "mic.h"
+#include "vision.h"
+#include "net.h"
+#include "friends.h"
+
+enum State { IDLE, WANDER, EDGE_BACK, EDGE_TURN, STUCK, LIFTED, NOTICE, SLEEP, CURIOUS, CHASE, SEARCH,
+             CAUGHT, DANCE, FRIEND, REMOTE, TEST, BROKEN };
+const char *stateNames[] = { "idle", "wander", "edge: backing up", "edge: turning", "stuck", "lifted", "notice",
+                             "sleep", "curious", "chase", "search", "caught ball", "dance", "friend", "remote",
+                             "test", "broken" };
+
+State state = IDLE;
+unsigned long stateStartMs = 0, stateLengthMs = 0;
+unsigned long clearSinceMs = 0, bothEdgesSinceMs = 0, nextGlanceMs = 0, stillSinceMs = 0;
+unsigned long lastBallMs = 0, chaseCooldownUntil = 0, manualTiltUntil = 0, remoteLastMs = 0;
+unsigned long darkSinceMs = 0, lightSinceMs = 0, lastBeaconMs = 0, lastStatusMs = 0, lastEnergyMs = 0;
+unsigned long friendGreetedMs = 0, edgeTimes[4] = {0, 0, 0, 0};
+unsigned long phaseEndMs = 0;     // used by states that have steps (curious turns, dance moves)
+int phase = 0;
+int turnDirection = 1;            // 1 = right, -1 = left
+int edgeCountL = 0, edgeCountR = 0;
+float energy = 80;                // 0-100: tired below 10, sleeps it off
+bool chaseOn = true, stayOn = false, micOk = false, soundOk = false, friendInvited = false;
+float remoteX = 0, remoteY = 0, lastBallX = 0;
+bool edgeL = false, edgeR = false;
+int lastLoud = 0;
+
+// ---------- small helpers ----------
+
+void goTo(State s, unsigned long lengthMs = 0) {
+  state = s;
+  stateStartMs = millis();
+  stateLengthMs = lengthMs;
+  clearSinceMs = 0;
+  phase = 0;
+  phaseEndMs = 0;
+  Serial.printf("-> %s\n", stateNames[s]);
+}
+bool stateTimeUp() { return millis() - stateStartMs >= stateLengthMs; }
+void addEnergy(float e) { energy = constrain(energy + e, 0, 100); }
+bool awake() { return state != SLEEP && state != BROKEN; }
+bool busySafety() { return state == EDGE_BACK || state == EDGE_TURN || state == STUCK || state == LIFTED; }
+
+// ---------- entering each state ----------
+
+void startIdle() {
+  stopMotors();
+  faceMood(MOOD_NORMAL);
+  faceLook(0, 0);
+  if (millis() > manualTiltUntil) tiltTo(0);
+  goTo(IDLE, random(1500, 5000));
+}
+
+void startWander() {
+  int curve = random(-30, 31);
+  int speed = cfg.driveSpeed * (0.7 + 0.3 * energy / 100);   // tired = slower
+  faceMood(MOOD_NORMAL);
+  faceLook(curve / 40.0, 0.2);
+  driveSmooth(speed + curve, speed - curve);
+  goTo(WANDER, random(2000, 6000));
+}
+
+void startStuck() {
+  stopMotors();
+  say(SND_SCARED);
+  faceMood(MOOD_SCARED);
+  goTo(STUCK);
+}
+
+void startEdge(bool left, bool right) {
+  stopMotors();
+  chaseCooldownUntil = millis() + 5000;         // the ball may be past the edge: leave it for a while
+  for (int i = 3; i > 0; i--) edgeTimes[i] = edgeTimes[i - 1];
+  edgeTimes[0] = millis();
+  if (edgeTimes[3] != 0 && edgeTimes[0] - edgeTimes[3] < 6000) { startStuck(); return; }
+  say(SND_SCARED);
+  faceMood(MOOD_SCARED);
+  faceLook(0, 1);
+  if (left && !right) turnDirection = 1;
+  else if (right && !left) turnDirection = -1;
+  else turnDirection = random(2) ? 1 : -1;
+  friendsSend(FE_SCARED, MOOD_SCARED, EDGE_BACK);
+  goTo(EDGE_BACK, 1500);
+}
+
+void startLifted() {
+  stopMotors();
+  say(SND_WHEE);
+  faceMood(MOOD_SURPRISED);
+  faceLook(0, -1);
+  tiltTo(TILT_MAX_DEG, 90);
+  addEnergy(10);
+  goTo(LIFTED);
+}
+
+void startNotice(Sound s = SND_QUESTION) {
+  stopMotors();
+  say(s);
+  faceMood(MOOD_SURPRISED);
+  faceLook(0, -1);
+  tiltTo(TILT_MAX_DEG, 80);
+  goTo(NOTICE, 2500);
+}
+
+void startSleep(bool dark) {
+  stopMotors();
+  say(SND_SLEEPY);
+  faceMood(dark ? MOOD_ASLEEP : MOOD_SLEEPY);
+  faceLook(0, 0.5);
+  tiltTo(0, 15);
+  goTo(SLEEP);
+}
+
+void wakeUp() {
+  say(SND_HAPPY);
+  faceMood(MOOD_HAPPY);
+  addEnergy(20);
+  darkSinceMs = 0;
+  goTo(NOTICE, 1500);
+}
+
+void startChase() {
+  say(SND_FOUND);
+  faceMood(MOOD_FOCUSED);
+  addEnergy(10);
+  lastBallMs = millis();
+  goTo(CHASE);
+}
+
+void startDance(bool tellFriend) {
+  stopMotors();
+  say(SND_DANCE);
+  faceMood(MOOD_HAPPY);
+  addEnergy(10);
+  if (tellFriend) friendsSend(FE_DANCE, MOOD_HAPPY, DANCE);
+  goTo(DANCE, 4000);
+}
+
+void startFriend() {
+  stopMotors();
+  say(SND_FRIEND);
+  faceMood(MOOD_LOVE);
+  tiltTo(15, 60);
+  addEnergy(15);
+  friendGreetedMs = millis();
+  friendsSend(FE_HELLO, MOOD_LOVE, FRIEND);
+  goTo(FRIEND, 3000);
+}
+
+void startRemote() {
+  if (state != REMOTE) { faceMood(MOOD_FOCUSED); goTo(REMOTE); }
+}
+
+// ---------- commands from the phone page ----------
+
+void handleCommand(const NetCommand &c) {
+  String n = c.name;
+  if (n == "drive") {
+    remoteX = constrain(c.a, -1, 1);
+    remoteY = constrain(c.b, -1, 1);
+    remoteLastMs = millis();
+    if ((remoteX != 0 || remoteY != 0) && state != BROKEN && !busySafety()) startRemote();
+  } else if (n == "tilt") { tiltTo(c.a, 60); manualTiltUntil = millis() + 15000; }
+  else if (n == "say") { if (c.a >= 0 && (int)c.a < (int)SND_COUNT) say((Sound)(int)c.a); }
+  else if (n == "mood") { if (c.a >= 0 && (int)c.a <= (int)MOOD_ASLEEP) faceMood((Mood)(int)c.a); }
+  else if (n == "hello") { if (awake()) startNotice(SND_HELLO); }
+  else if (n == "dance") { if (state != BROKEN && !busySafety()) startDance(true); }
+  else if (n == "sleep") { if (state != BROKEN) startSleep(false); }
+  else if (n == "wake") { if (state == SLEEP) wakeUp(); }
+  else if (n == "chase") { chaseOn = c.a != 0; }
+  else if (n == "stay") { stayOn = c.a != 0; if (stayOn && state != BROKEN && !busySafety()) startIdle(); }
+  else if (n == "stop") { stopMotors(); if (state != BROKEN) startIdle(); }
+  else if (n == "learnball") { visionLearnedHue = -1; visionLearnBall = true; }
+  else if (n == "save") { storeSave(); say(SND_BEEP); faceShowText("Settings saved", "", 1500); }
+  else if (n == "reset") { storeReset(); delay(200); ESP.restart(); }
+  else if (n == "restart") { stopMotors(); delay(200); ESP.restart(); }
+  else if (n == "testL" || n == "testR") {
+    if (state == BROKEN) return;
+    int sp = (c.a < 0 ? -1 : 1) * cfg.turnSpeed;
+    if (n == "testL") driveSmooth(sp, 0); else driveSmooth(0, sp);
+    faceMood(MOOD_FOCUSED);
+    goTo(TEST, 1200);
+  } else if (n == "tiltzero") { tiltTo(0, 40); manualTiltUntil = millis() + 15000; }
+  else if (n == "setting") {
+    const char *k = netSettings[(int)c.a].key;
+    if (!strcmp(k, "faceRotation")) tft.setRotation(cfg.faceRotation);
+    if (!strncmp(k, "eye", 3)) faceSetColor(cfg.eyeR, cfg.eyeG, cfg.eyeB);
+    if (!strncmp(k, "cam", 3)) visionApplyOrientation();
+    if (!strncmp(k, "tilt", 4)) { tiltTo(0, 40); manualTiltUntil = millis() + 15000; }
+  }
+}
+
+// ---------- setup ----------
+
+void setup() {
+  Serial.begin(115200);
+  randomSeed(esp_random());
+  storeLoad();                  // settings saved from the phone, if any
+
+  faceBegin();
+  faceShowText("Dimer waking up...", "", 20000);
+  faceUpdate();
+  micOk = micBegin();           // microphone first: it needs I2S unit 0
+  soundOk = soundBegin();
+  tiltBegin();
+  bool expOk = expanderBegin();
+  if (expOk) motorsBegin();
+  if (!visionBegin()) Serial.println("Camera off: check Tools > PSRAM > OPI PSRAM and the camera board.");
+  netBegin();
+  friendsBegin();
+
+  char line2[28];
+  snprintf(line2, sizeof(line2), "http://%s", netIp().c_str());
+  faceShowText(netApName, line2, 6000);
+  Serial.printf("Wi-Fi: %s (password %s), page: %s\n", netApName, AP_PASSWORD, line2);
+
+  if (!expOk) {                 // without the expander we cannot see edges, so never drive
+    Serial.println("Expander not found. Dimer will not drive. Check the HEAD wires and the switch.");
+    faceMood(MOOD_DIZZY);
+    say(SND_SCARED);
+    goTo(BROKEN);
+    return;
+  }
+  say(SND_HELLO);
+  faceMood(MOOD_HAPPY);
+  tiltTo(15, 40);
+  goTo(NOTICE, 1500);
+}
+
+// ---------- loop ----------
+
+void loop() {
+  unsigned long now = millis();
+  netUpdate();
+  if (netOtaActive) {                               // a wireless upload is running: hold still
+    stopMotors();
+    faceShowText("Updating...", "do not switch off", 2000);
+    faceUpdate();
+    delay(20);
+    return;
+  }
+
+  NetCommand cmdIn;
+  while (netGetCommand(cmdIn)) handleCommand(cmdIn);
+
+  VisionResult vis = visionOk ? visionGet() : VisionResult{};
+  if (motorsMoving() || tiltMoving()) stillSinceMs = now;
+  bool visionSteady = vis.frameMs > stillSinceMs + 300;   // picture taken while Dimer was still
+
+  // 1) Safety: edge sensors (two readings in a row; losing the chip counts at once).
+  if (state != BROKEN) {
+    bool rawL, rawR;
+    bool chipOk = edgesRead(rawL, rawR);
+    edgeCountL = rawL ? edgeCountL + 1 : 0;
+    edgeCountR = rawR ? edgeCountR + 1 : 0;
+    edgeL = edgeCountL >= 2 || !chipOk;
+    edgeR = edgeCountR >= 2 || !chipOk;
+
+    if (edgeL && edgeR) {
+      if (bothEdgesSinceMs == 0) bothEdgesSinceMs = now;
+      if (now - bothEdgesSinceMs > 300 && state != LIFTED && state != EDGE_BACK && state != TEST) startLifted();
+    } else bothEdgesSinceMs = 0;
+
+    bool movingForward = state == WANDER || state == EDGE_TURN || state == CHASE || state == SEARCH ||
+                         state == CURIOUS || state == DANCE || state == FRIEND;
+    if (movingForward && (edgeL || edgeR)) startEdge(edgeL, edgeR);
+  }
+
+  // 2) Ears: claps, and ignore Dimer's own voice.
+  micMuted = soundRecentlyPlayed();
+  lastLoud = max((int)(lastLoud * 0.8), micOk ? micLoudness() : 0);
+  int claps = micOk ? micTakeClaps() : 0;
+  if (claps > 0 && state != BROKEN && !busySafety()) {
+    addEnergy(15);
+    if (claps >= 3) startSleep(false);
+    else if (state == SLEEP) wakeUp();
+    else if (claps == 2) startDance(true);
+    else startNotice();
+  }
+
+  // 3) Friend (the other Dimer).
+  if (now - lastBeaconMs > 2000) { friendsSend(FE_BEACON, faceMoodNow, state); lastBeaconMs = now; }
+  int fe = friendEventIn;
+  friendEventIn = -1;
+  if (fe == FE_DANCE && awake() && !busySafety() && state != REMOTE) startDance(false);
+  bool canGreet = (state == IDLE || state == WANDER || state == CURIOUS) && !stayOn;
+  if (friendNearby() && canGreet && (friendGreetedMs == 0 || now - friendGreetedMs > 60000)) startFriend();
+
+  // 4) Energy, and the room light.
+  if (now - lastEnergyMs > 1000) {
+    lastEnergyMs = now;
+    if (state == SLEEP) addEnergy(0.5);
+    else if (state != BROKEN) addEnergy(-0.12);       // about 13 minutes from full to empty
+  }
+  if (visionOk && vis.frameMs) {
+    bool dark = vis.brightness < cfg.darkLevel;
+    bool light = vis.brightness > cfg.darkLevel + 15;
+    darkSinceMs = dark ? (darkSinceMs ? darkSinceMs : now) : 0;
+    lightSinceMs = light ? (lightSinceMs ? lightSinceMs : now) : 0;
+  }
+
+  // 5) Learned ball colour arrived?
+  if (visionLearnedHue != -1) {
+    char l2[28];
+    if (visionLearnedHue >= 0) {
+      cfg.ballHue = visionLearnedHue;
+      snprintf(l2, sizeof(l2), "colour %d. Save to keep.", cfg.ballHue);
+      faceShowText("Got the ball colour!", l2, 2500);
+      say(SND_FOUND);
+    } else {
+      faceShowText("No colour seen.", "Hold it closer.", 2500);
+      say(SND_QUESTION);
+    }
+    visionLearnedHue = -1;
+  }
+
+  // 6) A small step of the current state.
+  switch (state) {
+    case IDLE: {
+      bool canMove = !stayOn;
+      if (chaseOn && canMove && vis.ballSeen && now > chaseCooldownUntil) { startChase(); break; }
+      if (visionSteady && vis.motion > 0.015) {                 // something moved: look at it
+        faceLook(vis.motionX, vis.motionY * 0.7);
+        nextGlanceMs = now + 1500;
+        if (vis.motionY < -0.4 && now > manualTiltUntil) tiltTo(18, 40);   // movement up high: a person?
+        if (canMove && vis.motion > 0.05 && fabs(vis.motionX) > 0.4) {
+          turnDirection = vis.motionX > 0 ? 1 : -1;
+          faceMood(MOOD_SURPRISED);
+          goTo(CURIOUS, 6000);
+          break;
+        }
+      } else if (now > nextGlanceMs) {
+        faceLook(random(-10, 11) / 10.0, random(-5, 6) / 10.0);
+        if (random(5) == 0 && now > manualTiltUntil) tiltTo(random(0, 15), 30);
+        nextGlanceMs = now + random(800, 2500);
+      }
+      if (energy < 10) { startSleep(false); break; }
+      if (darkSinceMs && now - darkSinceMs > 5000) { startSleep(true); break; }
+      if (stateTimeUp()) {
+        if (canMove && random(100) < 30 + energy * 0.5) startWander();
+        else { if (random(3) == 0) say(random(2) ? SND_BEEP : SND_QUESTION); startIdle(); }
+      }
+      break;
+    }
+
+    case WANDER:
+      if (chaseOn && vis.ballSeen && now > chaseCooldownUntil) startChase();
+      else if (stateTimeUp()) startIdle();
+      break;
+
+    case CURIOUS:
+      // Turn a little towards the movement, stop and look again. Up to 4 times.
+      if (phase % 2 == 0) {                                    // turning
+        if (phaseEndMs == 0) {
+          phaseEndMs = now + 150 + (unsigned long)(fabs(vis.motionX) * 300);
+          driveSmooth(turnDirection * cfg.turnSpeed, -turnDirection * cfg.turnSpeed);
+        } else if (now > phaseEndMs) { stopMotors(); phase++; phaseEndMs = now + 900; }
+      } else {                                                 // looking
+        if (visionSteady && vis.motion > 0.015) faceLook(vis.motionX, vis.motionY * 0.7);
+        if (now > phaseEndMs) {
+          if (phase < 7 && visionSteady && vis.motion > 0.03 && fabs(vis.motionX) > 0.35) {
+            turnDirection = vis.motionX > 0 ? 1 : -1;
+            phase++; phaseEndMs = 0;
+          } else startIdle();
+        }
+      }
+      if (chaseOn && vis.ballSeen && now > chaseCooldownUntil) startChase();
+      else if (stateTimeUp()) startIdle();
+      break;
+
+    case CHASE:
+      if (stayOn || !chaseOn) { startIdle(); break; }
+      if (vis.ballSeen) {
+        lastBallMs = now;
+        lastBallX = vis.ballX;
+        faceLook(vis.ballX, vis.ballY * 0.7);
+        if (now > manualTiltUntil) tiltTo(vis.ballY < -0.5 ? 15 : 0, 30);
+        if (vis.ballSize > 0.10) {                              // close enough: got it!
+          stopMotors();
+          say(SND_LOVE);
+          faceMood(MOOD_LOVE);
+          addEnergy(15);
+          chaseCooldownUntil = now + 10000;
+          goTo(CAUGHT, 2500);
+          break;
+        }
+        int speed = cfg.driveSpeed * (vis.ballSize < 0.03 ? 1.0 : 0.7);
+        if (fabs(vis.ballX) > 0.6) {                            // far to one side: turn on the spot
+          int t = (vis.ballX > 0 ? 1 : -1) * cfg.turnSpeed * 0.8;
+          driveSmooth(t, -t);
+        } else {
+          int steer = vis.ballX * speed * 0.8;
+          driveSmooth(speed + steer, speed - steer);
+        }
+      } else if (now - lastBallMs > 700) {
+        turnDirection = lastBallX >= 0 ? 1 : -1;
+        faceMood(MOOD_NORMAL);
+        goTo(SEARCH, 3000);
+      }
+      break;
+
+    case SEARCH:                                               // spin slowly where the ball was last seen
+      driveSmooth(turnDirection * cfg.turnSpeed * 0.6, -turnDirection * cfg.turnSpeed * 0.6);
+      faceLook(turnDirection, 0);
+      if (vis.ballSeen) { faceMood(MOOD_FOCUSED); lastBallMs = now; goTo(CHASE); }
+      else if (stateTimeUp()) { say(SND_QUESTION); chaseCooldownUntil = now + 4000; startIdle(); }
+      break;
+
+    case CAUGHT:
+      if (now - stateStartMs < 1200) tiltTo((now / 250) % 2 ? 15 : 0, 120);   // happy nods
+      if (stateTimeUp()) startIdle();
+      break;
+
+    case DANCE: {
+      // Every 250 ms a new move: wiggle, wiggle, nod, spin...
+      static const int8_t moves[][3] = {   // left, right (x cfg.turnSpeed/100), head
+        {100, -100, 0}, {-100, 100, 20}, {100, -100, 0}, {-100, 100, 20},
+        {0, 0, 25}, {0, 0, 0}, {0, 0, 25}, {0, 0, 0},
+        {100, -100, 10}, {100, -100, 10}, {100, -100, 10}, {100, -100, 10},
+        {-100, 100, 0}, {100, -100, 20}, {0, 0, 0}, {0, 0, 25} };
+      int step = (now - stateStartMs) / 250;
+      if (step != phase || phaseEndMs == 0) {
+        phase = step;
+        phaseEndMs = 1;
+        if (step < 16) {
+          driveSmooth(moves[step][0] * cfg.turnSpeed / 100, moves[step][1] * cfg.turnSpeed / 100);
+          tiltTo(moves[step][2], 150);
+          faceMood(step % 4 < 2 ? MOOD_HAPPY : MOOD_LOVE);
+          faceLook((step % 2) ? 0.8 : -0.8, 0);
+        }
+      }
+      if (stateTimeUp()) { stopMotors(); say(SND_HAPPY); startIdle(); }
+      break;
+    }
+
+    case FRIEND:
+      if (now - stateStartMs < 1200) {                         // a happy wiggle hello
+        int w = ((now - stateStartMs) / 200) % 2 ? 1 : -1;
+        driveSmooth(w * cfg.turnSpeed * 0.7, -w * cfg.turnSpeed * 0.7);
+      } else stopMotors();
+      faceLook(sin(now / 300.0) * 0.6, 0);
+      if (stateTimeUp()) startIdle();
+      break;
+
+    case REMOTE: {
+      if (now - remoteLastMs > 600) { remoteX = remoteY = 0; }  // phone stopped sending: stop
+      int l = (remoteY + remoteX * 0.7) * 255;
+      int r = (remoteY - remoteX * 0.7) * 255;
+      if ((edgeL || edgeR) && l + r > 0) {                     // never forward into an edge
+        if (motorsMoving()) { say(SND_SCARED); faceMood(MOOD_SCARED); }
+        l = r = 0;
+        stopMotors();
+      } else if (l != 0 || r != 0) faceMood(MOOD_FOCUSED);
+      driveSmooth(constrain(l, -255, 255), constrain(r, -255, 255));
+      faceLook(remoteX, -remoteY * 0.5);
+      if (now - remoteLastMs > 10000) startIdle();             // 10 s without the joystick: back to normal
+      break;
+    }
+
+    case EDGE_BACK:
+      if (now - stateStartMs > 150) driveSmooth(-cfg.driveSpeed, -cfg.driveSpeed);
+      if (!edgeL && !edgeR) { if (clearSinceMs == 0) clearSinceMs = now; }
+      else clearSinceMs = 0;
+      if (clearSinceMs && now - clearSinceMs > 200 && now - stateStartMs > 400) {
+        driveSmooth(turnDirection * cfg.turnSpeed, -turnDirection * cfg.turnSpeed);
+        faceLook(turnDirection, 0);
+        goTo(EDGE_TURN, random(400, 900));
+      } else if (stateTimeUp()) startStuck();
+      break;
+
+    case EDGE_TURN:
+      if (stateTimeUp()) startIdle();
+      break;
+
+    case STUCK:
+    case LIFTED:
+      if (!edgeL && !edgeR) {
+        if (clearSinceMs == 0) clearSinceMs = now;
+        if (now - clearSinceMs > 1000 && (state == LIFTED || now - stateStartMs > 3000)) {
+          say(SND_HAPPY);
+          faceMood(MOOD_HAPPY);
+          goTo(NOTICE, 1500);
+        }
+      } else clearSinceMs = 0;
+      break;
+
+    case NOTICE:
+      if (now - stateStartMs > 1200) faceMood(MOOD_HAPPY);
+      if (stateTimeUp()) startIdle();
+      break;
+
+    case SLEEP: {
+      bool rested = energy >= 100 && !darkSinceMs;
+      bool lightsOn = faceMoodNow == MOOD_ASLEEP && lightSinceMs && now - lightSinceMs > 3000 && energy > 30;
+      if (rested || lightsOn) wakeUp();
+      break;
+    }
+
+    case TEST:
+      if (stateTimeUp()) startIdle();
+      break;
+
+    case BROKEN:
+      break;
+  }
+
+  // 7) Tracks, face, head.
+  motorsUpdate();
+  faceUpdate();
+  tiltUpdate();
+
+  // 8) Tell the phone page what is going on (5 times a second).
+  if (now - lastStatusMs > 200) {
+    lastStatusMs = now;
+    char j[700];
+    snprintf(j, sizeof(j),
+      "{\"state\":\"%s\",\"mood\":\"%s\",\"energy\":%d,\"edgeL\":%d,\"edgeR\":%d,\"loud\":%d,"
+      "\"light\":%d,\"motion\":%.3f,\"ball\":%d,\"ballX\":%.2f,\"ballSize\":%.3f,\"tilt\":%d,"
+      "\"motL\":%d,\"motR\":%d,\"friend\":\"%s\",\"friendRssi\":%d,\"cam\":%d,\"fps\":%d,"
+      "\"chase\":%d,\"stay\":%d,\"up\":%lu,\"heap\":%u,\"ip\":\"%s\"}",
+      stateNames[state], moodNames[faceMoodNow], (int)energy, edgeL, edgeR, lastLoud,
+      vis.brightness, vis.motion, vis.ballSeen, vis.ballX, vis.ballSize, (int)tiltNowDeg,
+      motorSpeedNow[0], motorSpeedNow[1], friendNearby() ? friendName : "", (int)friendRssi, visionOk, vis.fps,
+      chaseOn, stayOn, now / 1000, (unsigned)ESP.getFreeHeap(), netIp().c_str());
+    netSetStatus(j);
+  }
+  delay(5);
+}
