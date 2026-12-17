@@ -43,7 +43,7 @@ void micTask(void *) {
       micLastClapMs = now;
     }
     wasLoud = loud;
-    if (micClapsRunning > 0 && now - micLastClapMs > 600) {  // group finished: 0.6 s of no new clap
+    if (micClapsRunning > 0 && now - micLastClapMs > 800) {  // group finished: 0.8 s of no new clap
       micClapGroup = micClapsRunning;
       micClapsRunning = 0;
     }
