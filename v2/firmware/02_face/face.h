@@ -107,6 +107,22 @@ void faceSendStartCommands() {
   }
 }
 
+// The screen's memory is a little bigger than the 160 x 80 we draw on. Whatever was left in
+// the unused edge shows up as a bright margin, so we blank the whole memory once at start.
+void faceClearWholeMemory() {
+  static uint8_t zeros[64] = {0};
+  for (int pass = 0; pass < 2; pass++) {
+    uint8_t cols[4] = {0, 0, 0, (uint8_t)(pass ? 131 : 161)};
+    uint8_t rows[4] = {0, 0, 0, (uint8_t)(pass ? 161 : 131)};
+    tft.sendCommand(ST77XX_CASET, cols, 4);
+    tft.sendCommand(ST77XX_RASET, rows, 4);
+    tft.sendCommand(ST77XX_RAMWR);
+    tft.startWrite();
+    for (long n = 0; n < 162L * 132 * 2; n += sizeof(zeros)) SPI.writeBytes(zeros, sizeof(zeros));
+    tft.endWrite();
+  }
+}
+
 void faceBegin() {
   SPI.begin(PIN_LCD_SCK, -1, PIN_LCD_MOSI, -1);   // only clock and data out; D9 is used for DC
   // The library sends the software reset (0x01) and waits, because RES is not wired to a pin.
@@ -118,6 +134,7 @@ void faceBegin() {
   faceSendStartCommands();
   tft.sendCommand(cfg.faceInvert ? ST77XX_INVON : ST77XX_INVOFF);   // colour inversion on or off
   tft.setRotation(cfg.faceRotation);
+  faceClearWholeMemory();
   tft.fillScreen(ST77XX_BLACK);
   faceSetColor(cfg.eyeR, cfg.eyeG, cfg.eyeB);
   faceNextBlinkMs = millis() + 2000;
