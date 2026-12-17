@@ -9,13 +9,13 @@
 #define FACE_ROTATION 3
 #endif
 #ifndef FACE_IPS_PLUGIN
-#define FACE_IPS_PLUGIN 0
+#define FACE_IPS_PLUGIN 1
 #endif
 #ifndef FACE_INVERT
 #define FACE_INVERT 0       // 1 = turn on the screen's colour inversion. If the background shows white, change this
 #endif
 #ifndef FACE_SWAP_RB
-#define FACE_SWAP_RB 1      // 1 = swap red and blue. If the eyes show yellow instead of cyan, change this
+#define FACE_SWAP_RB 0      // 1 = swap red and blue. If the eyes show yellow instead of cyan, change this
 #endif
 #ifndef FACE_EYE_R
 #define FACE_EYE_R 40

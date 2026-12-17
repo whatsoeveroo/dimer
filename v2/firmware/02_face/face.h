@@ -16,10 +16,9 @@
 #include "dimer_v2_pins.h"
 #include "dimer_config.h"
 
-// How fast the picture is sent to the screen. 8 MHz is safe over 10-20 cm jumper wires;
-// if the screen shows a frozen colour or stripes, try 4000000.
+// How fast the picture is sent to the screen. 4 MHz is safe over 10-20 cm jumper wires.
 #ifndef FACE_SPI_HZ
-#define FACE_SPI_HZ 8000000
+#define FACE_SPI_HZ 4000000
 #endif
 
 enum Mood { MOOD_NORMAL, MOOD_HAPPY, MOOD_SURPRISED, MOOD_SCARED, MOOD_SLEEPY, MOOD_DIZZY,
@@ -169,7 +168,16 @@ void faceDraw() {
       faceCanvas.setCursor(140, 8); faceCanvas.print("z");
     }
   }
-  tft.drawRGBBitmap(0, 0, faceCanvas.getBuffer(), 160, 80);
+  // Send the picture one row at a time. Each row gets its own little "window" on the screen,
+  // so even if the screen's idea of the row length is off by a pixel, rows cannot drift
+  // sideways and turn the eyes into slanted shapes.
+  uint16_t *pixels = faceCanvas.getBuffer();
+  tft.startWrite();
+  for (int y = 0; y < 80; y++) {
+    tft.setAddrWindow(0, y, 160, 1);
+    tft.writePixels(pixels + y * 160, 160);
+  }
+  tft.endWrite();
 }
 
 void faceUpdate() {

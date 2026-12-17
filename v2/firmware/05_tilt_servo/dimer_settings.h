@@ -6,13 +6,13 @@
 // ---------- Face (lesson 2) ----------
 // Turn the picture: 1 or 3. If the face is upside down, swap.
 #define FACE_ROTATION     3
-// Most 0.96" IPS screens need the "PLUGIN" setting. If colours look wrong
-// (the picture is shifted, with a noisy stripe on one edge), set this to 0.
-#define FACE_IPS_PLUGIN   0
+// Most 0.96" IPS screens need the "PLUGIN" setting (1). If there is a noisy stripe
+// along one edge, try 0.
+#define FACE_IPS_PLUGIN   1
 // If the background shows white instead of black, change FACE_INVERT (0 <-> 1).
 #define FACE_INVERT       0
 // If the eyes show yellow instead of cyan, change FACE_SWAP_RB (0 <-> 1).
-#define FACE_SWAP_RB      1
+#define FACE_SWAP_RB      0
 // Eye colour as red, green, blue (0-255 each).
 #define FACE_EYE_R        40
 #define FACE_EYE_G        220
