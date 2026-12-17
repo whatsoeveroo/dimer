@@ -107,6 +107,7 @@ struct NetSetting { const char *key; void *ptr; char kind; int maxLen; };   // k
 NetSetting netSettings[] = {
   {"name", cfg.name, 's', sizeof(cfg.name)},
   {"faceRotation", &cfg.faceRotation, 'i', 0}, {"faceIpsPlugin", &cfg.faceIpsPlugin, 'i', 0},
+  {"faceInvert", &cfg.faceInvert, 'i', 0}, {"faceSwapRB", &cfg.faceSwapRB, 'i', 0},
   {"eyeR", &cfg.eyeR, 'i', 0}, {"eyeG", &cfg.eyeG, 'i', 0}, {"eyeB", &cfg.eyeB, 'i', 0},
   {"motLFlip", &cfg.motLFlip, 'i', 0}, {"motRFlip", &cfg.motRFlip, 'i', 0},
   {"driveSpeed", &cfg.driveSpeed, 'i', 0}, {"turnSpeed", &cfg.turnSpeed, 'i', 0},

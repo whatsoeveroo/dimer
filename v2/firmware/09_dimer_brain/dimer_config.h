@@ -9,7 +9,13 @@
 #define FACE_ROTATION 3
 #endif
 #ifndef FACE_IPS_PLUGIN
-#define FACE_IPS_PLUGIN 1
+#define FACE_IPS_PLUGIN 0
+#endif
+#ifndef FACE_INVERT
+#define FACE_INVERT 0       // 1 = turn on the screen's colour inversion. If the background shows white, change this
+#endif
+#ifndef FACE_SWAP_RB
+#define FACE_SWAP_RB 1      // 1 = swap red and blue. If the eyes show yellow instead of cyan, change this
 #endif
 #ifndef FACE_EYE_R
 #define FACE_EYE_R 40
@@ -72,6 +78,8 @@
 struct DimerConfig {
   int faceRotation;
   int faceIpsPlugin;
+  int faceInvert;
+  int faceSwapRB;
   int eyeR, eyeG, eyeB;
   int motLFlip, motRFlip;
   int driveSpeed, turnSpeed;
@@ -88,7 +96,7 @@ struct DimerConfig {
 };
 
 DimerConfig cfg = {
-  FACE_ROTATION, FACE_IPS_PLUGIN, FACE_EYE_R, FACE_EYE_G, FACE_EYE_B,
+  FACE_ROTATION, FACE_IPS_PLUGIN, FACE_INVERT, FACE_SWAP_RB, FACE_EYE_R, FACE_EYE_G, FACE_EYE_B,
   MOT_L_FLIP, MOT_R_FLIP, DRIVE_SPEED, TURN_SPEED,
   TILT_ZERO_US, TILT_DIRECTION, TILT_US_PER_DEG,
   SOUND_VOLUME, CLAP_LEVEL, CAM_FLIP, CAM_MIRROR, BALL_HUE, DARK_LEVEL,

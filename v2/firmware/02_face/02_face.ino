@@ -5,7 +5,6 @@
 #include "face.h"
 
 // The moods and their names (moodNames) are listed in the face.h tab.
-const int MOOD_COUNT = 9;
 int moodIndex = 0;
 unsigned long lastChangeMs = 0;
 

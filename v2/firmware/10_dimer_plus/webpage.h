@@ -62,7 +62,7 @@ details summary{cursor:pointer;color:var(--dim)}.note{color:var(--dim);font-size
 <script>
 const $=s=>document.querySelector(s);
 const cmd=(c,a=0,b=0)=>fetch(`/api/cmd?c=${c}&a=${a}&b=${b}`).catch(()=>{});
-const MOODS=["normal","happy","surprised","scared","sleepy","dizzy","love","focused","asleep"];
+const MOODS=["normal","happy","surprised","scared","sleepy","dizzy","love","focused","asleep","angry","sad","skeptic","squint","glee","worried","annoyed"];
 const SOUNDS=["beep","hello","happy","question","scared","sleepy","whee","love","dance","friend","found"];
 MOODS.forEach((m,i)=>{const b=document.createElement('button');b.textContent=m;b.onclick=()=>cmd('mood',i);$('#moods').append(b)});
 SOUNDS.forEach((m,i)=>{const b=document.createElement('button');b.textContent='♪ '+m;b.onclick=()=>cmd('say',i);$('#sounds').append(b)});
@@ -85,7 +85,7 @@ const end=()=>{if(!active)return;active=false;clearInterval(timer);jx=jy=0;setKn
 pad.onpointerup=end;pad.onpointercancel=end;
 // settings
 const HELP={name:['Name','shown on the page and to the other Dimer'],faceRotation:['Face rotation','1 or 3; swap if upside down'],
-faceIpsPlugin:['Screen type','1 normal, 0 if colours look wrong (restart)'],eyeR:['Eye red','0-255'],eyeG:['Eye green','0-255'],eyeB:['Eye blue','0-255'],
+faceIpsPlugin:['Screen type','0 or 1: change if shapes look slanted or shifted (restart)'],faceInvert:['Invert colours','0 or 1: change if the background is white (restart)'],faceSwapRB:['Swap red/blue','0 or 1: change if the eyes are yellow (restart)'],eyeR:['Eye red','0-255'],eyeG:['Eye green','0-255'],eyeB:['Eye blue','0-255'],
 motLFlip:['Left track flip','1 if it runs backwards'],motRFlip:['Right track flip','1 if it runs backwards'],driveSpeed:['Drive speed','0-255'],turnSpeed:['Turn speed','0-255'],
 tiltZeroUs:['Head zero pulse','microseconds where the head looks ahead'],tiltDirection:['Head direction','1 or -1'],tiltUsPerDeg:['Head pulse per degree','about 11'],
 soundVolume:['Volume','0-10000'],clapLevel:['Clap level','see loudness below while you clap'],camFlip:['Camera upside down','0 or 1'],camMirror:['Camera mirrored','0 or 1'],

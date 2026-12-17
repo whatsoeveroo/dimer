@@ -1,6 +1,13 @@
-// Dimer's face on the 0.96" ST7735 screen (160 x 80 pixels).
+// Dimer's face on the 0.96" ST7735 screen (160 x 80 pixels): two clean cyan eyes on black.
+//
+// Every expression is made from the same simple eye: a rounded rectangle that can be
+//   - wider or taller,
+//   - cut from the top by a straight "eyelid" that can tilt (angry, sad, worried),
+//   - cut from the bottom by a curve (happy, glee).
+// When the mood changes, the eyes glide from one shape to the next instead of jumping.
+//
 // We draw each frame on an invisible canvas in memory first, then copy it to the screen
-// in one go, so the eyes move without flicker.
+// in one go, so nothing flickers.
 // Use: faceBegin() once, faceMood(...) / faceLook(...) whenever you like, faceUpdate() every loop.
 #pragma once
 #include <SPI.h>
@@ -16,36 +23,74 @@
 #endif
 
 enum Mood { MOOD_NORMAL, MOOD_HAPPY, MOOD_SURPRISED, MOOD_SCARED, MOOD_SLEEPY, MOOD_DIZZY,
-            MOOD_LOVE, MOOD_FOCUSED, MOOD_ASLEEP };
-const char *moodNames[] = { "normal", "happy", "surprised", "scared", "sleepy", "dizzy", "love", "focused", "asleep" };
+            MOOD_LOVE, MOOD_FOCUSED, MOOD_ASLEEP, MOOD_ANGRY, MOOD_SAD, MOOD_SKEPTIC, MOOD_SQUINT,
+            MOOD_GLEE, MOOD_WORRIED, MOOD_ANNOYED, MOOD_COUNT };
+const char *moodNames[] = { "normal", "happy", "surprised", "scared", "sleepy", "dizzy",
+                            "love", "focused", "asleep", "angry", "sad", "skeptic", "squint",
+                            "glee", "worried", "annoyed" };
+
+// One eye's shape, in pixels on the 160 x 80 screen.
+struct EyeShape {
+  float dx, dy;     // move the eye from its home spot (left eye x=54, right eye x=106, both y=40)
+  float w, h;       // width and height
+  float r;          // corner roundness
+  float lid;        // top eyelid: how far it comes down, measured at the middle of the eye
+  float tilt;       // eyelid slope: + = lower on the nose side (angry), - = lower outside (sad)
+  float arch;       // how far a curved bottom lid pushes up (happy, glee)
+};
+
+// The shapes for each mood: { left eye, right eye }.
+const EyeShape MOOD_SHAPES[MOOD_COUNT][2] = {
+  //                  dx  dy  w   h   r  lid tilt arch
+  /* normal    */ {{ 0,  0, 32, 36,  8,  0,   0,  0}, { 0,  0, 32, 36,  8,  0,   0,  0}},
+  /* happy     */ {{ 0, -2, 34, 30, 12,  0,   0, 15}, { 0, -2, 34, 30, 12,  0,   0, 15}},
+  /* surprised */ {{ 0,  0, 38, 48, 12,  0,   0,  0}, { 0,  0, 38, 48, 12,  0,   0,  0}},
+  /* scared    */ {{-2,  0, 26, 48,  7,  8, -12,  0}, { 2,  0, 26, 48,  7,  8, -12,  0}},
+  /* sleepy    */ {{ 0,  5, 32, 36,  8, 24,   0,  0}, { 0,  5, 32, 36,  8, 24,   0,  0}},
+  /* dizzy     */ {{ 0,  0, 30, 30, 10,  0,   0,  0}, { 0,  0, 30, 30, 10,  0,   0,  0}},
+  /* love      */ {{ 0, -6, 38, 28, 13,  0,   0, 15}, { 0, -6, 38, 28, 13,  0,   0, 15}},
+  /* focused   */ {{ 2,  0, 32, 28,  5, 10,   4,  0}, { 2,  0, 32, 28,  5, 10,   4,  0}},
+  /* asleep    */ {{ 0,  6, 32,  4,  2,  0,   0,  0}, { 0,  6, 32,  4,  2,  0,   0,  0}},
+  /* angry     */ {{ 0,  0, 36, 36,  6, 12,  20,  0}, { 0,  0, 36, 36,  6, 12,  20,  0}},
+  /* sad       */ {{ 0,  4, 32, 34,  8, 10, -16,  0}, { 0,  4, 32, 34,  8, 10, -16,  0}},
+  /* skeptic   */ {{ 3, -4, 32, 36,  8,  2,   0,  0}, { 3,  3, 32, 28,  6, 16,   6,  0}},
+  /* squint    */ {{ 0,  1, 30, 12,  5,  3,   2,  0}, { 0,  1, 30, 12,  5,  3,   2,  0}},
+  /* glee      */ {{ 0, -6, 38, 28, 13,  0,   0, 15}, { 0, -6, 38, 28, 13,  0,   0, 15}},
+  /* worried   */ {{-2, -1, 30, 34,  8,  8, -12,  0}, {-2,  1, 30, 38,  8, 10, -16,  0}},
+  /* annoyed   */ {{-3,  1, 34, 32,  7, 18,   0,  0}, {-3,  1, 34, 32,  7, 18,   0,  0}},
+};
 
 // CS is wired to GND and RES to 3V3, so we pass -1 for both.
 Adafruit_ST7735 tft(&SPI, -1, PIN_LCD_DC, -1);
 GFXcanvas16 faceCanvas(160, 80);
 
 Mood faceMoodNow = MOOD_NORMAL;
-float faceLookX = 0, faceLookY = 0;          // where the eyes are now (-1 .. 1)
+EyeShape faceEye[2] = { MOOD_SHAPES[0][0], MOOD_SHAPES[0][1] };   // what is drawn now (gliding)
+float faceLookX = 0, faceLookY = 0;          // where the eyes look now (-1 .. 1)
 float faceLookTargetX = 0, faceLookTargetY = 0;
-float faceOpen = 1.0;                         // 1 = eyes open, 0 = shut
+float faceOpen = 1.0;                         // 1 = open, 0 = shut (blinks)
 unsigned long faceNextBlinkMs = 0, faceBlinkStartMs = 0, faceLastDrawMs = 0, faceTextUntilMs = 0;
-bool faceBlinking = false;
+bool faceBlinking = false, faceDoubleBlink = false;
 uint16_t faceEyeColor;
 char faceTextLine1[28] = "", faceTextLine2[28] = "";
 
-void faceSetColor(int r, int g, int b) { faceEyeColor = tft.color565(r, g, b); }
+void faceSetColor(int r, int g, int b) {
+  faceEyeColor = cfg.faceSwapRB ? tft.color565(b, g, r) : tft.color565(r, g, b);
+}
 
 void faceBegin() {
   SPI.begin(PIN_LCD_SCK, -1, PIN_LCD_MOSI, -1);   // only clock and data out; D9 is used for DC
   // The library sends the software reset (0x01) and waits, because RES is not wired to a pin.
   tft.initR(cfg.faceIpsPlugin ? INITR_MINI160x80_PLUGIN : INITR_MINI160x80);
   tft.setSPISpeed(FACE_SPI_HZ);       // jumper wires cannot carry the library's full speed cleanly
+  tft.sendCommand(cfg.faceInvert ? ST77XX_INVON : ST77XX_INVOFF);   // colour inversion on or off
   tft.setRotation(cfg.faceRotation);
   tft.fillScreen(ST77XX_BLACK);
   faceSetColor(cfg.eyeR, cfg.eyeG, cfg.eyeB);
   faceNextBlinkMs = millis() + 2000;
 }
 
-void faceMood(Mood m) { faceMoodNow = m; }
+void faceMood(Mood m) { if (m >= 0 && m < MOOD_COUNT) faceMoodNow = m; }
 void faceLook(float x, float y) {             // -1 = left/up, 1 = right/down
   faceLookTargetX = constrain(x, -1, 1);
   faceLookTargetY = constrain(y, -1, 1);
@@ -59,55 +104,46 @@ void faceShowText(const char *line1, const char *line2, unsigned long ms) {
   faceTextUntilMs = millis() + ms;
 }
 
-void faceDrawHeart(int cx, int cy, int s, uint16_t col) {
-  GFXcanvas16 &c = faceCanvas;
-  c.fillCircle(cx - s / 2, cy - s / 3, s / 2 + 1, col);
-  c.fillCircle(cx + s / 2, cy - s / 3, s / 2 + 1, col);
-  c.fillTriangle(cx - s - 1, cy - s / 4, cx + s + 1, cy - s / 4, cx, cy + s, col);
+// Edge pixels get a dimmer cyan in proportion to how much of them the eye covers, so curves
+// and slanted eyelids look smooth instead of stair-stepped. a = 0 (black) .. 16 (full colour).
+uint16_t faceShade(int a) {
+  if (a >= 16) return faceEyeColor;
+  int r = (faceEyeColor >> 11) & 31, g = (faceEyeColor >> 5) & 63, b = faceEyeColor & 31;
+  return ((r * a / 16) << 11) | ((g * a / 16) << 5) | (b * a / 16);
 }
 
-// Draws one eye. cx, cy = centre; side = -1 for the left eye, 1 for the right.
-void faceDrawEye(int cx, int cy, int side) {
-  GFXcanvas16 &c = faceCanvas;
-  uint16_t col = faceEyeColor;
-  int w = 30, h = 40;
-  if (faceMoodNow == MOOD_SURPRISED) { w = 36; h = 48; }
-  if (faceMoodNow == MOOD_SCARED)    { w = 22; h = 30; }
-  if (faceMoodNow == MOOD_SLEEPY)    { h = 10; }
-  if (faceMoodNow == MOOD_FOCUSED)   { w = 34; h = 22; }
-  int hh = max(3, (int)(h * faceOpen));
-
-  if (faceMoodNow == MOOD_DIZZY) {          // X-shaped eyes
-    for (int t = -2; t <= 2; t++) {
-      c.drawLine(cx - 12 + t, cy - 12, cx + 12 + t, cy + 12, col);
-      c.drawLine(cx - 12 + t, cy + 12, cx + 12 + t, cy - 12, col);
+// Draws one eye, one column of pixels at a time. side = -1 for the left eye, 1 for the right.
+// Each column is the rounded rectangle, cut from above by the straight eyelid and from below
+// by the curved happy lid.
+void faceDrawEye(float cx, float cy, const EyeShape &e, int side) {
+  float w = max(4.0f, e.w);
+  float h = max(3.0f, e.h * faceOpen);       // blinking squashes the eye towards its middle
+  float s = h / max(1.0f, e.h);              // and the lids shrink with it
+  cx += e.dx;  cy += e.dy;
+  float x0 = cx - w / 2, y0 = cy - h / 2;
+  float r = min(e.r, min(w, h) / 2);
+  for (int x = (int)floorf(x0); x < x0 + w; x++) {
+    float px = constrain(x + 0.5f, x0 + 0.01f, x0 + w - 0.01f);   // middle of this column
+    float across = min(x + 1.0f, x0 + w) - max((float)x, x0);     // 0-1: column covered sideways
+    float edge = min(px - x0, x0 + w - px);  // distance from the nearer side
+    float inset = 0;
+    if (edge < r) { float d = r - edge; inset = r - sqrtf(max(0.0f, r * r - d * d)); }
+    float top = y0 + inset, bottom = y0 + h - inset;
+    // Eyelid: u goes from -0.5 on the outer side to +0.5 on the nose side.
+    float u = (px - cx) / w * (side < 0 ? 1 : -1);
+    top = max(top, y0 + (e.lid + e.tilt * u) * s);
+    // Happy lid: a curve that pushes up most in the middle and not at all at the sides.
+    float k = 2 * (px - cx) / w;
+    bottom = min(bottom, y0 + h - e.arch * s * max(0.0f, 1 - k * k));
+    if (bottom <= top) continue;
+    int yA = (int)floorf(top), yB = (int)floorf(bottom);
+    if (yA == yB) {                          // the whole column fits inside one pixel
+      faceCanvas.drawPixel(x, yA, faceShade((int)(16 * across * (bottom - top))));
+      continue;
     }
-    return;
-  }
-  if (faceMoodNow == MOOD_LOVE) {           // heart eyes that beat
-    int s = 14 + (int)(2 * sin(millis() / 120.0));
-    faceDrawHeart(cx, cy, s, tft.color565(255, 60, 120));
-    return;
-  }
-  if (faceMoodNow == MOOD_ASLEEP) {         // closed eyes, gentle curve
-    for (int t = 0; t < 3; t++) c.drawLine(cx - 14, cy + 4 + t, cx + 14, cy + 4 + t, col);
-    return;
-  }
-  c.fillRoundRect(cx - w / 2, cy - hh / 2, w, hh, min(10, hh / 2), col);
-
-  if (faceMoodNow == MOOD_HAPPY && faceOpen > 0.5) {   // cut the bottom with a black circle: a smiling eye
-    c.fillCircle(cx, cy + hh / 2 + 10, w / 2 + 6, ST77XX_BLACK);
-  }
-  if (faceMoodNow == MOOD_SCARED) {                    // worried eyebrows
-    for (int t = 0; t < 3; t++)
-      c.drawLine(cx - 14, cy - 22 - side * 4 + t, cx + 14, cy - 22 + side * 4 + t, col);
-  }
-  if (faceMoodNow == MOOD_FOCUSED) {                   // determined brows slanting inwards
-    for (int t = 0; t < 3; t++)
-      c.drawLine(cx - 16, cy - 16 + side * 5 + t, cx + 16, cy - 16 - side * 5 + t, col);
-  }
-  if (faceMoodNow == MOOD_SLEEPY) {                    // heavy lid
-    c.fillRect(cx - w / 2, cy - hh / 2, w, hh / 2, ST77XX_BLACK);
+    faceCanvas.drawPixel(x, yA, faceShade((int)(16 * across * (yA + 1 - top))));
+    if (yB > yA + 1) faceCanvas.drawFastVLine(x, yA + 1, yB - yA - 1, faceShade((int)(16 * across)));
+    faceCanvas.drawPixel(x, yB, faceShade((int)(16 * across * (bottom - yB))));
   }
 }
 
@@ -119,13 +155,18 @@ void faceDraw() {
     faceCanvas.setCursor(4, 22); faceCanvas.print(faceTextLine1);
     faceCanvas.setCursor(4, 48); faceCanvas.print(faceTextLine2);
   } else {
-    int dx = (int)(faceLookX * 22);
-    int dy = (int)(faceLookY * 12);
-    faceDrawEye(50 + dx, 40 + dy, -1);
-    faceDrawEye(110 + dx, 40 + dy, 1);
+    int dx = (int)(faceLookX * 18);
+    int dy = (int)(faceLookY * 10);
+    if (faceMoodNow == MOOD_LOVE) dy += (int)(2 * sin(millis() / 150.0));   // happy bounce
+    if (faceMoodNow == MOOD_DIZZY) {                                       // eyes roll in circles
+      float a = millis() / 250.0;
+      dx += (int)(8 * cos(a));  dy += (int)(6 * sin(a));
+    }
+    faceDrawEye(54 + dx, 40 + dy, faceEye[0], -1);
+    faceDrawEye(106 + dx, 40 + dy, faceEye[1], 1);
     if (faceMoodNow == MOOD_ASLEEP && (millis() / 700) % 2) {   // a little z
       faceCanvas.setTextColor(faceEyeColor);
-      faceCanvas.setCursor(140, 6); faceCanvas.print("z");
+      faceCanvas.setCursor(140, 8); faceCanvas.print("z");
     }
   }
   tft.drawRGBBitmap(0, 0, faceCanvas.getBuffer(), 160, 80);
@@ -133,20 +174,32 @@ void faceDraw() {
 
 void faceUpdate() {
   unsigned long now = millis();
-  if (now - faceLastDrawMs < 33) return;      // about 30 pictures a second is plenty
+  if (now - faceLastDrawMs < 33) return;      // about 30 pictures a second
   faceLastDrawMs = now;
 
-  // Eyes glide towards where they should look.
-  faceLookX += (faceLookTargetX - faceLookX) * 0.25;
-  faceLookY += (faceLookTargetY - faceLookY) * 0.25;
+  // Eyes glide towards where they should look, and towards the mood's shape.
+  faceLookX += (faceLookTargetX - faceLookX) * 0.3;
+  faceLookY += (faceLookTargetY - faceLookY) * 0.3;
+  for (int i = 0; i < 2; i++) {
+    const EyeShape &t = MOOD_SHAPES[faceMoodNow][i];
+    EyeShape &e = faceEye[i];
+    const float k = 0.3;
+    e.dx += (t.dx - e.dx) * k;  e.dy += (t.dy - e.dy) * k;
+    e.w += (t.w - e.w) * k;  e.h += (t.h - e.h) * k;  e.r += (t.r - e.r) * k;
+    e.lid += (t.lid - e.lid) * k;  e.tilt += (t.tilt - e.tilt) * k;  e.arch += (t.arch - e.arch) * k;
+  }
 
-  // Blink by itself every 2 to 6 seconds.
-  bool canBlink = faceMoodNow != MOOD_DIZZY && faceMoodNow != MOOD_LOVE && faceMoodNow != MOOD_ASLEEP;
+  // Blink by itself every 2 to 6 seconds (sometimes twice).
+  bool canBlink = faceMoodNow != MOOD_DIZZY && faceMoodNow != MOOD_ASLEEP;
   if (!faceBlinking && now > faceNextBlinkMs && canBlink) faceBlink();
   if (faceBlinking) {
-    float t = (now - faceBlinkStartMs) / 160.0;   // a blink takes 160 ms
-    if (t >= 1) { faceBlinking = false; faceOpen = 1; faceNextBlinkMs = now + random(2000, 6000); }
-    else faceOpen = (t < 0.5) ? 1 - t * 2 : (t - 0.5) * 2;
+    float t = (now - faceBlinkStartMs) / 140.0;   // a blink takes 140 ms
+    if (t >= 1) {
+      faceBlinking = false;
+      faceOpen = 1;
+      if (!faceDoubleBlink && random(4) == 0) { faceDoubleBlink = true; faceNextBlinkMs = now + 120; }
+      else { faceDoubleBlink = false; faceNextBlinkMs = now + random(2000, 6000); }
+    } else faceOpen = (t < 0.5) ? 1 - t * 2 : (t - 0.5) * 2;
   }
   faceDraw();
 }

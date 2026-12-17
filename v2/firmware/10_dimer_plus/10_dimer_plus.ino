@@ -189,7 +189,7 @@ void handleCommand(const NetCommand &c) {
     if ((remoteX != 0 || remoteY != 0) && state != BROKEN && !busySafety()) startRemote();
   } else if (n == "tilt") { tiltTo(c.a, 60); manualTiltUntil = millis() + 15000; }
   else if (n == "say") { if (c.a >= 0 && (int)c.a < (int)SND_COUNT) say((Sound)(int)c.a); }
-  else if (n == "mood") { if (c.a >= 0 && (int)c.a <= (int)MOOD_ASLEEP) faceMood((Mood)(int)c.a); }
+  else if (n == "mood") { if (c.a >= 0 && (int)c.a < (int)MOOD_COUNT) faceMood((Mood)(int)c.a); }
   else if (n == "hello") { if (awake()) startNotice(SND_HELLO); }
   else if (n == "dance") { if (state != BROKEN && !busySafety()) startDance(true); }
   else if (n == "sleep") { if (state != BROKEN) startSleep(false); }
