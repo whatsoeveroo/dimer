@@ -77,11 +77,45 @@ void faceSetColor(int r, int g, int b) {
   faceEyeColor = cfg.faceSwapRB ? tft.color565(b, g, r) : tft.color565(r, g, b);
 }
 
+// The screen's start-up commands (the same ones the library uses), sent slowly.
+void faceSendStartCommands() {
+  struct Cmd { uint8_t cmd, n; uint8_t data[16]; uint16_t waitMs; };
+  static const Cmd cmds[] = {
+    {ST77XX_SWRESET, 0, {}, 150},
+    {ST77XX_SLPOUT, 0, {}, 500},
+    {ST7735_FRMCTR1, 3, {0x01, 0x2C, 0x2D}, 0},
+    {ST7735_FRMCTR2, 3, {0x01, 0x2C, 0x2D}, 0},
+    {ST7735_FRMCTR3, 6, {0x01, 0x2C, 0x2D, 0x01, 0x2C, 0x2D}, 0},
+    {ST7735_INVCTR, 1, {0x07}, 0},
+    {ST7735_PWCTR1, 3, {0xA2, 0x02, 0x84}, 0},
+    {ST7735_PWCTR2, 1, {0xC5}, 0},
+    {ST7735_PWCTR3, 2, {0x0A, 0x00}, 0},
+    {ST7735_PWCTR4, 2, {0x8A, 0x2A}, 0},
+    {ST7735_PWCTR5, 2, {0x8A, 0xEE}, 0},
+    {ST7735_VMCTR1, 1, {0x0E}, 0},
+    {ST77XX_COLMOD, 1, {0x05}, 0},                  // 16-bit colour
+    {ST7735_GMCTRP1, 16, {0x02, 0x1c, 0x07, 0x12, 0x37, 0x32, 0x29, 0x2d,
+                          0x29, 0x25, 0x2B, 0x39, 0x00, 0x01, 0x03, 0x10}, 0},
+    {ST7735_GMCTRN1, 16, {0x03, 0x1d, 0x07, 0x06, 0x2E, 0x2C, 0x29, 0x2D,
+                          0x2E, 0x2E, 0x37, 0x3F, 0x00, 0x00, 0x02, 0x10}, 0},
+    {ST77XX_NORON, 0, {}, 10},
+    {ST77XX_DISPON, 0, {}, 100},
+  };
+  for (const Cmd &c : cmds) {
+    tft.sendCommand(c.cmd, c.data, c.n);
+    if (c.waitMs) delay(c.waitMs);
+  }
+}
+
 void faceBegin() {
   SPI.begin(PIN_LCD_SCK, -1, PIN_LCD_MOSI, -1);   // only clock and data out; D9 is used for DC
   // The library sends the software reset (0x01) and waits, because RES is not wired to a pin.
+  // The library always sends its start-up commands at 32 MHz, which is too fast for jumper
+  // wires: the screen hears some of them wrong (wrong colours, slanted picture, or nothing).
+  // So we let the library set itself up, slow the wires down, and send the commands again.
   tft.initR(cfg.faceIpsPlugin ? INITR_MINI160x80_PLUGIN : INITR_MINI160x80);
-  tft.setSPISpeed(FACE_SPI_HZ);       // jumper wires cannot carry the library's full speed cleanly
+  tft.setSPISpeed(FACE_SPI_HZ);
+  faceSendStartCommands();
   tft.sendCommand(cfg.faceInvert ? ST77XX_INVON : ST77XX_INVOFF);   // colour inversion on or off
   tft.setRotation(cfg.faceRotation);
   tft.fillScreen(ST77XX_BLACK);
