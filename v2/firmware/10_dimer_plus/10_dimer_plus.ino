@@ -221,7 +221,7 @@ void handleCommand(const NetCommand &c) {
       if (state != BROKEN && !busySafety()) startIdle();
     }
     const char *k = netSettings[i].key;
-    if (!strcmp(k, "faceRotation")) tft.setRotation(cfg.faceRotation);
+    if (!strcmp(k, "faceRotation")) { tft.setRotation(cfg.faceRotation); faceSendAll = true; }
     if (!strncmp(k, "eye", 3)) faceSetColor(cfg.eyeR, cfg.eyeG, cfg.eyeB);
     if (!strncmp(k, "cam", 3)) visionApplyOrientation();
     if (!strncmp(k, "tilt", 4)) { tiltTo(0, 40); manualTiltUntil = millis() + 15000; }

@@ -77,6 +77,7 @@ float faceOpen = 1.0;                         // 1 = open, 0 = shut (blinks)
 unsigned long faceNextBlinkMs = 0, faceBlinkStartMs = 0, faceLastDrawMs = 0, faceTextUntilMs = 0;
 bool faceBlinking = false, faceDoubleBlink = false;
 uint16_t faceEyeColor;
+bool faceSendAll = true;          // true = send every row next time (after start-up or text)
 char faceTextLine1[28] = "", faceTextLine2[28] = "";
 
 void faceSetColor(int r, int g, int b) {
@@ -116,16 +117,19 @@ void faceSendStartCommands() {
 // The screen's memory is a little bigger than the 160 x 80 we draw on. Whatever was left in
 // the unused edge shows up as a bright margin, so we blank the whole memory once at start.
 void faceClearWholeMemory() {
-  static uint8_t zeros[64] = {0};
-  for (int pass = 0; pass < 2; pass++) {
-    uint8_t cols[4] = {0, 0, 0, (uint8_t)(pass ? 131 : 161)};
-    uint8_t rows[4] = {0, 0, 0, (uint8_t)(pass ? 161 : 131)};
-    tft.sendCommand(ST77XX_CASET, cols, 4);
-    tft.sendCommand(ST77XX_RASET, rows, 4);
-    tft.sendCommand(ST77XX_RAMWR);
-    tft.startWrite();
-    for (long n = 0; n < 162L * 132 * 2; n += sizeof(zeros)) SPI.writeBytes(zeros, sizeof(zeros));
-    tft.endWrite();
+  static uint8_t zeros[162 * 2] = {0};
+  for (int pass = 0; pass < 2; pass++) {          // the memory's two possible shapes
+    int cols = pass ? 132 : 162, rows = pass ? 162 : 132;
+    for (int r = 0; r < rows; r++) {              // one row at a time (see faceSend)
+      uint8_t ca[4] = {0, 0, 0, (uint8_t)(cols - 1)};
+      uint8_t ra[4] = {0, (uint8_t)r, 0, (uint8_t)r};
+      tft.sendCommand(ST77XX_CASET, ca, 4);
+      tft.sendCommand(ST77XX_RASET, ra, 4);
+      tft.sendCommand(ST77XX_RAMWR);
+      tft.startWrite();
+      SPI.writeBytes(zeros, cols * 2);
+      tft.endWrite();
+    }
   }
 }
 
@@ -141,7 +145,6 @@ void faceBegin() {
   tft.sendCommand(cfg.faceInvert ? ST77XX_INVON : ST77XX_INVOFF);   // colour inversion on or off
   tft.setRotation(cfg.faceRotation);
   faceClearWholeMemory();
-  tft.fillScreen(ST77XX_BLACK);
   faceSetColor(cfg.eyeR, cfg.eyeG, cfg.eyeB);
   faceNextBlinkMs = millis() + 2000;
 }
@@ -155,6 +158,7 @@ void faceBlink() { faceBlinking = true; faceBlinkStartMs = millis(); }
 
 // Shows two short lines of text instead of the eyes for a while (e.g. the Wi-Fi address).
 void faceShowText(const char *line1, const char *line2, unsigned long ms) {
+  faceSendAll = true;
   strlcpy(faceTextLine1, line1, sizeof(faceTextLine1));
   strlcpy(faceTextLine2, line2, sizeof(faceTextLine2));
   faceTextUntilMs = millis() + ms;
@@ -230,43 +234,43 @@ void faceDraw() {
   faceSend();
 }
 
-// Sends only the part of the picture that can have changed: the box around everything lit
-// now, joined with the box from last time (so the old eyes get wiped). If nothing changed
-// at all, nothing is sent. A still face costs no screen time, and a moving one a fraction.
+// Sends the picture to the screen. On this screen only one-row-high "windows" land reliably
+// (taller ones wrap at the edges), so every row gets its own window. To save time, only the
+// rows that can have changed are sent: the rows lit now plus the rows lit last time (so old
+// eyes get wiped). If the picture is exactly the same as last time, nothing is sent.
+// Each pixel's two bytes go out high byte first, sent by us, so nothing can swap them.
+
 void faceSend() {
-  static int lastX0 = 0, lastY0 = 0, lastX1 = 159, lastY1 = 79;   // first time: everything
+  static int lastY0 = 0, lastY1 = 79;
   static uint32_t lastHash = 0;
   static uint8_t row[160 * 2];
   uint16_t *pixels = faceCanvas.getBuffer();
 
-  int x0 = 160, y0 = 80, x1 = -1, y1 = -1;
+  int y0 = 80, y1 = -1;
   uint32_t hash = 2166136261u;
   for (int y = 0; y < 80; y++) {
     const uint16_t *p = pixels + y * 160;
+    bool lit = false;
     for (int x = 0; x < 160; x++) {
       if (!p[x]) continue;
       hash = (hash ^ (p[x] + x * 31 + y * 7919)) * 16777619u;
-      if (x < x0) x0 = x;
-      if (x > x1) x1 = x;
-      if (y < y0) y0 = y;
-      y1 = y;
+      lit = true;
     }
+    if (lit) { if (y < y0) y0 = y; y1 = y; }
   }
-  if (hash == lastHash && x1 >= 0) return;       // same picture as last time
+  if (!faceSendAll && hash == lastHash) return;   // same picture as last time
   lastHash = hash;
-  int bx0 = min(x0, lastX0), by0 = min(y0, lastY0), bx1 = max(x1, lastX1), by1 = max(y1, lastY1);
-  if (x1 >= 0) { lastX0 = x0; lastY0 = y0; lastX1 = x1; lastY1 = y1; }
-  else { lastX0 = 160; lastY0 = 80; lastX1 = -1; lastY1 = -1; }   // blank picture
-  if (bx1 < bx0 || by1 < by0) return;            // blank now and blank before
+  int from = faceSendAll ? 0 : min(y0, lastY0), to = faceSendAll ? 79 : max(y1, lastY1);
+  faceSendAll = false;
+  lastY0 = y1 >= 0 ? y0 : 80;
+  lastY1 = y1;
 
-  // Each pixel's two bytes go out high byte first, sent by us, so nothing can swap them.
-  int w = bx1 - bx0 + 1;
   tft.startWrite();
-  tft.setAddrWindow(bx0, by0, w, by1 - by0 + 1);
-  for (int y = by0; y <= by1; y++) {
-    const uint16_t *p = pixels + y * 160 + bx0;
-    for (int x = 0; x < w; x++) { row[x * 2] = p[x] >> 8; row[x * 2 + 1] = p[x] & 0xFF; }
-    SPI.writeBytes(row, w * 2);
+  for (int y = from; y <= to; y++) {
+    const uint16_t *p = pixels + y * 160;
+    for (int x = 0; x < 160; x++) { row[x * 2] = p[x] >> 8; row[x * 2 + 1] = p[x] & 0xFF; }
+    tft.setAddrWindow(0, y, 160, 1);
+    SPI.writeBytes(row, sizeof(row));
   }
   tft.endWrite();
 }
