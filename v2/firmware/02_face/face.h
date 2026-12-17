@@ -9,6 +9,12 @@
 #include "dimer_v2_pins.h"
 #include "dimer_config.h"
 
+// How fast the picture is sent to the screen. 8 MHz is safe over 10-20 cm jumper wires;
+// if the screen shows a frozen colour or stripes, try 4000000.
+#ifndef FACE_SPI_HZ
+#define FACE_SPI_HZ 8000000
+#endif
+
 enum Mood { MOOD_NORMAL, MOOD_HAPPY, MOOD_SURPRISED, MOOD_SCARED, MOOD_SLEEPY, MOOD_DIZZY,
             MOOD_LOVE, MOOD_FOCUSED, MOOD_ASLEEP };
 const char *moodNames[] = { "normal", "happy", "surprised", "scared", "sleepy", "dizzy", "love", "focused", "asleep" };
@@ -32,6 +38,7 @@ void faceBegin() {
   SPI.begin(PIN_LCD_SCK, -1, PIN_LCD_MOSI, -1);   // only clock and data out; D9 is used for DC
   // The library sends the software reset (0x01) and waits, because RES is not wired to a pin.
   tft.initR(cfg.faceIpsPlugin ? INITR_MINI160x80_PLUGIN : INITR_MINI160x80);
+  tft.setSPISpeed(FACE_SPI_HZ);       // jumper wires cannot carry the library's full speed cleanly
   tft.setRotation(cfg.faceRotation);
   tft.fillScreen(ST77XX_BLACK);
   faceSetColor(cfg.eyeR, cfg.eyeG, cfg.eyeB);
