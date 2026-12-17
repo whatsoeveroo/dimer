@@ -171,11 +171,19 @@ void faceDraw() {
   // Send the picture one row at a time. Each row gets its own little "window" on the screen,
   // so even if the screen's idea of the row length is off by a pixel, rows cannot drift
   // sideways and turn the eyes into slanted shapes.
+  // We put each pixel's two bytes in the order the screen expects (high byte first) and send
+  // the bytes ourselves, so no library shortcut can swap or drop any of them.
+  static uint8_t row[160 * 2];
   uint16_t *pixels = faceCanvas.getBuffer();
   tft.startWrite();
   for (int y = 0; y < 80; y++) {
+    for (int x = 0; x < 160; x++) {
+      uint16_t c = pixels[y * 160 + x];
+      row[x * 2] = c >> 8;
+      row[x * 2 + 1] = c & 0xFF;
+    }
     tft.setAddrWindow(0, y, 160, 1);
-    tft.writePixels(pixels + y * 160, 160);
+    SPI.writeBytes(row, sizeof(row));
   }
   tft.endWrite();
 }
