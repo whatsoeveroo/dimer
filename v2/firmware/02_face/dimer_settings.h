@@ -13,6 +13,9 @@
 #define FACE_INVERT       0
 // If the eyes show yellow instead of cyan, change FACE_SWAP_RB (0 <-> 1).
 #define FACE_SWAP_RB      0
+// The screen's RES wire on XIAO pin D2 (free while only the head is built), so the program
+// resets the screen at every start. Lesson 9 and 10 use D2 for the head servo instead.
+#define FACE_RES_PIN      D2
 // Eye colour as red, green, blue (0-255 each).
 #define FACE_EYE_R        40
 #define FACE_EYE_G        220
