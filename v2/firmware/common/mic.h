@@ -23,6 +23,7 @@ unsigned long micLastClapMs = 0;
 void micTask(void *) {
   int16_t buf[256];                      // 16 ms of sound per read
   bool wasLoud = false;
+  unsigned long startMs = millis();
   for (;;) {
     size_t got = mic.readBytes((char *)buf, sizeof(buf)) / sizeof(int16_t);
     if (got == 0) { vTaskDelay(10); continue; }
@@ -35,7 +36,8 @@ void micTask(void *) {
 
     unsigned long now = millis();
     bool muted = micMuted || (micMuteCheck && micMuteCheck());
-    bool loud = !muted && peak > cfg.clapLevel;
+    bool settling = now - startMs < 300;   // the microphone pops when it starts: not a clap
+    bool loud = !muted && !settling && peak > cfg.clapLevel;
     if (loud && !wasLoud && now - micLastClapMs > 120) {   // a new clap starts
       micClapsRunning++;
       micLastClapMs = now;
