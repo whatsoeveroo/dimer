@@ -14,8 +14,9 @@
 I2SClass mic;
 
 volatile int micPeakSinceAsked = 0;
-volatile int micClapGroup = 0;           // claps in a finished group, waiting to be taken
+int micClapGroup = 0;           // claps in a finished group, waiting to be taken
 volatile bool micMuted = false;          // set true to ignore sounds (e.g. while Dimer itself talks)
+bool (*micMuteCheck)() = NULL;            // optional: asked on every listen, e.g. "is Dimer talking right now?"
 int micClapsRunning = 0;
 unsigned long micLastClapMs = 0;
 
@@ -33,7 +34,8 @@ void micTask(void *) {
     if (peak > micPeakSinceAsked) micPeakSinceAsked = peak;
 
     unsigned long now = millis();
-    bool loud = !micMuted && peak > cfg.clapLevel;
+    bool muted = micMuted || (micMuteCheck && micMuteCheck());
+    bool loud = !muted && peak > cfg.clapLevel;
     if (loud && !wasLoud && now - micLastClapMs > 120) {   // a new clap starts
       micClapsRunning++;
       micLastClapMs = now;
@@ -49,18 +51,16 @@ void micTask(void *) {
 bool micBegin() {
   mic.setPinsPdmRx(MIC_CLK_PIN, MIC_DATA_PIN);
   if (!mic.begin(I2S_MODE_PDM_RX, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO)) return false;
-  xTaskCreatePinnedToCore(micTask, "mic", 4096, NULL, 2, NULL, 0);
+  if (xTaskCreatePinnedToCore(micTask, "mic", 4096, NULL, 2, NULL, 0) != pdPASS) return false;
   return true;
 }
 
 int micLoudness() {
-  int p = micPeakSinceAsked;
-  micPeakSinceAsked = 0;
+  int p = __atomic_exchange_n(&micPeakSinceAsked, 0, __ATOMIC_SEQ_CST);
   return p;
 }
 
 int micTakeClaps() {
-  int n = micClapGroup;
-  micClapGroup = 0;
+  int n = __atomic_exchange_n(&micClapGroup, 0, __ATOMIC_SEQ_CST);   // take and clear in one step
   return n;
 }

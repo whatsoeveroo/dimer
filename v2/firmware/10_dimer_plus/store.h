@@ -7,15 +7,21 @@
 Preferences storePrefs;
 const DimerConfig storeDefaults = cfg;   // the values from dimer_settings.h, before anything is loaded
 
+#define STORE_VERSION 2   // raise this by 1 whenever DimerConfig changes
+
 void storeLoad() {
   storePrefs.begin("dimer", true);
-  if (storePrefs.getBytesLength("cfg") == sizeof(DimerConfig)) storePrefs.getBytes("cfg", &cfg, sizeof(DimerConfig));
+  // Only load settings saved by this same version of the settings list (the version number
+  // goes up whenever DimerConfig changes), so old numbers never land in the wrong places.
+  if (storePrefs.getUChar("ver", 0) == STORE_VERSION &&
+      storePrefs.getBytesLength("cfg") == sizeof(DimerConfig)) storePrefs.getBytes("cfg", &cfg, sizeof(DimerConfig));
   storePrefs.end();
 }
 
 void storeSave() {
   storePrefs.begin("dimer", false);
   storePrefs.putBytes("cfg", &cfg, sizeof(DimerConfig));
+  storePrefs.putUChar("ver", STORE_VERSION);
   storePrefs.end();
 }
 

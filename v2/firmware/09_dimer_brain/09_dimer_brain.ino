@@ -130,15 +130,19 @@ void startSleep() {
 void setup() {
   Serial.begin(115200);
   randomSeed(esp_random());
+  // The expander first: if only the XIAO restarted, its pins may still say "drive".
+  // This sets them all low (motor driver asleep) before anything slow happens.
+  bool expOk = expanderBegin();
 
   faceBegin();
   faceMood(MOOD_SLEEPY);
   faceUpdate();
+  micMuteCheck = []() { return soundRecentlyPlayed(); };   // never hear Dimer's own voice as a clap
   micOk = micBegin();           // the microphone first: it needs I2S unit 0
   if (!soundBegin()) Serial.println("Speaker did not start; Dimer will be silent.");
   tiltBegin();
 
-  if (!expanderBegin()) {       // without the expander we cannot see edges, so never drive
+  if (!expOk) {                 // without the expander we cannot see edges, so never drive
     Serial.println("Expander not found. Dimer will not drive. Check the HEAD wires and the switch.");
     faceMood(MOOD_DIZZY);
     say(SND_SCARED);
@@ -168,6 +172,10 @@ void loop() {
   bool edgeL = edgeCountL >= 2 || !chipOk;
   bool edgeR = edgeCountR >= 2 || !chipOk;
 
+  // Lost the chip: we cannot see the table any more. Stop and wait (never back up blind)
+  // until it answers again and shows table under both sensors for a second.
+  if (!chipOk && state != STUCK && state != LIFTED) startStuck();
+
   // Picked up = both sensors see no table for 0.3 s. Not while backing away from an edge:
   // then both sensors may still hang over it for a moment.
   if (edgeL && edgeR) {
@@ -189,9 +197,10 @@ void loop() {
   }
 
   // 3) A small step of the current state.
+  now = millis();                // fresh time: the steps above may have just changed state
   switch (state) {
     case IDLE:
-      if (now > nextGlanceMs) {                       // glance around now and then
+      if ((long)(now - nextGlanceMs) > 0) {                       // glance around now and then
         faceLook(random(-10, 11) / 10.0, random(-5, 6) / 10.0);
         if (random(5) == 0) tiltTo(random(0, 15), 30);
         nextGlanceMs = now + random(800, 2500);
@@ -250,6 +259,12 @@ void loop() {
   }
 
   // 4) Tracks, face and head.
+  // Last safety check, after every decision: with an edge under either sensor, the only
+  // movement allowed is backing straight away from it.
+  if (edgeL || edgeR) {
+    bool backingAway = state == EDGE_BACK && motorTarget[0] <= 0 && motorTarget[1] <= 0;
+    if (!backingAway && (motorsMoving() || motorTarget[0] != 0 || motorTarget[1] != 0)) stopMotors();
+  }
   motorsUpdate();
   faceUpdate();
   tiltUpdate();

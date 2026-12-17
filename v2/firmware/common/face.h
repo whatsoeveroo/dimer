@@ -197,9 +197,11 @@ void faceDrawEye(float cx, float cy, const EyeShape &e, int side) {
   }
 }
 
+void faceSend();
+
 void faceDraw() {
   faceCanvas.fillScreen(ST77XX_BLACK);
-  if (millis() < faceTextUntilMs) {
+  if ((long)(millis() - faceTextUntilMs) < 0) {
     faceCanvas.setTextColor(faceEyeColor);
     faceCanvas.setTextSize(1);
     faceCanvas.setCursor(4, 22); faceCanvas.print(faceTextLine1);
@@ -219,22 +221,46 @@ void faceDraw() {
       faceCanvas.setCursor(140, 8); faceCanvas.print("z");
     }
   }
-  // Send the picture one row at a time. Each row gets its own little "window" on the screen,
-  // so even if the screen's idea of the row length is off by a pixel, rows cannot drift
-  // sideways and turn the eyes into slanted shapes.
-  // We put each pixel's two bytes in the order the screen expects (high byte first) and send
-  // the bytes ourselves, so no library shortcut can swap or drop any of them.
+  faceSend();
+}
+
+// Sends only the part of the picture that can have changed: the box around everything lit
+// now, joined with the box from last time (so the old eyes get wiped). If nothing changed
+// at all, nothing is sent. A still face costs no screen time, and a moving one a fraction.
+void faceSend() {
+  static int lastX0 = 0, lastY0 = 0, lastX1 = 159, lastY1 = 79;   // first time: everything
+  static uint32_t lastHash = 0;
   static uint8_t row[160 * 2];
   uint16_t *pixels = faceCanvas.getBuffer();
-  tft.startWrite();
+
+  int x0 = 160, y0 = 80, x1 = -1, y1 = -1;
+  uint32_t hash = 2166136261u;
   for (int y = 0; y < 80; y++) {
+    const uint16_t *p = pixels + y * 160;
     for (int x = 0; x < 160; x++) {
-      uint16_t c = pixels[y * 160 + x];
-      row[x * 2] = c >> 8;
-      row[x * 2 + 1] = c & 0xFF;
+      if (!p[x]) continue;
+      hash = (hash ^ (p[x] + x * 31 + y * 7919)) * 16777619u;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      y1 = y;
     }
-    tft.setAddrWindow(0, y, 160, 1);
-    SPI.writeBytes(row, sizeof(row));
+  }
+  if (hash == lastHash && x1 >= 0) return;       // same picture as last time
+  lastHash = hash;
+  int bx0 = min(x0, lastX0), by0 = min(y0, lastY0), bx1 = max(x1, lastX1), by1 = max(y1, lastY1);
+  if (x1 >= 0) { lastX0 = x0; lastY0 = y0; lastX1 = x1; lastY1 = y1; }
+  else { lastX0 = 160; lastY0 = 80; lastX1 = -1; lastY1 = -1; }   // blank picture
+  if (bx1 < bx0 || by1 < by0) return;            // blank now and blank before
+
+  // Each pixel's two bytes go out high byte first, sent by us, so nothing can swap them.
+  int w = bx1 - bx0 + 1;
+  tft.startWrite();
+  tft.setAddrWindow(bx0, by0, w, by1 - by0 + 1);
+  for (int y = by0; y <= by1; y++) {
+    const uint16_t *p = pixels + y * 160 + bx0;
+    for (int x = 0; x < w; x++) { row[x * 2] = p[x] >> 8; row[x * 2 + 1] = p[x] & 0xFF; }
+    SPI.writeBytes(row, w * 2);
   }
   tft.endWrite();
 }
@@ -258,7 +284,7 @@ void faceUpdate() {
 
   // Blink by itself every 2 to 6 seconds (sometimes twice).
   bool canBlink = faceMoodNow != MOOD_DIZZY && faceMoodNow != MOOD_ASLEEP;
-  if (!faceBlinking && now > faceNextBlinkMs && canBlink) faceBlink();
+  if (!faceBlinking && (long)(now - faceNextBlinkMs) > 0 && canBlink) faceBlink();
   if (faceBlinking) {
     float t = (now - faceBlinkStartMs) / 140.0;   // a blink takes 140 ms
     if (t >= 1) {

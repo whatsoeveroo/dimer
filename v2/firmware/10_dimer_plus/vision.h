@@ -171,7 +171,7 @@ void visionTask(void *) {
     if (visionPaused) { vTaskDelay(100); continue; }
     camera_fb_t *fb = esp_camera_fb_get();
     if (!fb) { vTaskDelay(50); continue; }
-    if (fb->width == VIS_W && fb->height == VIS_H) visionAnalyse(fb);
+    if (fb->width == VIS_W && fb->height == VIS_H && fb->len >= VIS_W * VIS_H * 2) visionAnalyse(fb);
 
     if (visionStreamClients > 0 && millis() - lastJpegMs > 80) {   // up to about 12 pictures a second
       uint8_t *jpg = NULL;
@@ -194,7 +194,7 @@ void visionTask(void *) {
 bool visionBegin() {
   visionMutex = xSemaphoreCreateMutex();
   visionJpegMutex = xSemaphoreCreateMutex();
-  if (!psramFound()) return false;        // Tools > PSRAM > OPI PSRAM
+  if (!visionMutex || !visionJpegMutex || !psramFound()) return false;   // PSRAM: Tools > PSRAM > OPI PSRAM        // Tools > PSRAM > OPI PSRAM
   camera_config_t c = {};
   // These pins are wired inside the XIAO ESP32S3 Sense; you never touch them.
   c.pin_pwdn = -1;  c.pin_reset = -1;  c.pin_xclk = 10;
@@ -212,7 +212,10 @@ bool visionBegin() {
   c.grab_mode = CAMERA_GRAB_LATEST;
   if (esp_camera_init(&c) != ESP_OK) return false;
   visionApplyOrientation();
-  xTaskCreatePinnedToCore(visionTask, "vision", 8192, NULL, 1, NULL, 0);
+  if (xTaskCreatePinnedToCore(visionTask, "vision", 8192, NULL, 1, NULL, 0) != pdPASS) {
+    esp_camera_deinit();
+    return false;
+  }
   visionOk = true;
   return true;
 }

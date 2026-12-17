@@ -30,6 +30,8 @@ void friendsOnReceive(const esp_now_recv_info_t *info, const uint8_t *data, int 
   memcpy(&m, data, sizeof(m));
   if (memcmp(m.magic, "DIMR", 4) != 0) return;
   m.name[15] = 0;
+  for (char *c = m.name; *c; c++)          // only plain letters, digits, space and - _ (safe on the page)
+    if (!isalnum((unsigned char)*c) && *c != ' ' && *c != '-' && *c != '_') *c = '_';
   strlcpy(friendName, m.name, sizeof(friendName));
   friendLastSeenMs = millis();
   if (info && info->rx_ctrl) friendRssi = info->rx_ctrl->rssi;

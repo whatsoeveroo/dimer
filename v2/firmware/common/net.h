@@ -40,8 +40,8 @@ void netSetStatus(const char *json) {
   portEXIT_CRITICAL(&netStatusLock);
 }
 
-// Called (by the brain) when a setting changed from the page.
-void (*netOnSettingChanged)(const char *key) = NULL;
+// The brain sets this: it runs the moment a wireless upload starts (to stop the tracks).
+void (*netOnOtaStart)() = NULL;
 
 String netIp() {
   if (WiFi.status() == WL_CONNECTED) return WiFi.localIP().toString();
@@ -96,30 +96,74 @@ esp_err_t netCmd(httpd_req_t *req) {
   NetCommand c = {};
   char v[16];
   if (!netQuery(req, "c", c.name, sizeof(c.name))) return netSendJson(req, "{\"ok\":false}");
+  if (!strcmp(c.name, "setting")) return netSendJson(req, "{\"ok\":false}");   // internal only
   if (netQuery(req, "a", v, sizeof(v))) c.a = atof(v);
   if (netQuery(req, "b", v, sizeof(v))) c.b = atof(v);
+  if (!isfinite(c.a) || !isfinite(c.b)) return netSendJson(req, "{\"ok\":false}");
   bool ok = xQueueSend(netCommands, &c, 0) == pdTRUE;
   return netSendJson(req, ok ? "{\"ok\":true}" : "{\"ok\":false}");
 }
 
 // The settings the page can read and change: name, where it lives in cfg, and its kind.
-struct NetSetting { const char *key; void *ptr; char kind; int maxLen; };   // kind: i = int, f = float, s = text
+// lo / hi: the allowed range. Anything outside it is refused.
+struct NetSetting { const char *key; void *ptr; char kind; int maxLen; float lo, hi; };   // kind: i = int, f = float, s = text
 NetSetting netSettings[] = {
-  {"name", cfg.name, 's', sizeof(cfg.name)},
-  {"faceRotation", &cfg.faceRotation, 'i', 0}, {"faceIpsPlugin", &cfg.faceIpsPlugin, 'i', 0},
-  {"faceInvert", &cfg.faceInvert, 'i', 0}, {"faceSwapRB", &cfg.faceSwapRB, 'i', 0},
-  {"eyeR", &cfg.eyeR, 'i', 0}, {"eyeG", &cfg.eyeG, 'i', 0}, {"eyeB", &cfg.eyeB, 'i', 0},
-  {"motLFlip", &cfg.motLFlip, 'i', 0}, {"motRFlip", &cfg.motRFlip, 'i', 0},
-  {"driveSpeed", &cfg.driveSpeed, 'i', 0}, {"turnSpeed", &cfg.turnSpeed, 'i', 0},
-  {"tiltZeroUs", &cfg.tiltZeroUs, 'i', 0}, {"tiltDirection", &cfg.tiltDirection, 'i', 0},
-  {"tiltUsPerDeg", &cfg.tiltUsPerDeg, 'f', 0},
-  {"soundVolume", &cfg.soundVolume, 'i', 0}, {"clapLevel", &cfg.clapLevel, 'i', 0},
-  {"camFlip", &cfg.camFlip, 'i', 0}, {"camMirror", &cfg.camMirror, 'i', 0},
-  {"ballHue", &cfg.ballHue, 'i', 0}, {"darkLevel", &cfg.darkLevel, 'i', 0},
-  {"wifiName", cfg.wifiName, 's', sizeof(cfg.wifiName)},
-  {"wifiPassword", cfg.wifiPassword, 's', sizeof(cfg.wifiPassword)},
+  {"name", cfg.name, 's', sizeof(cfg.name), 0, 0},
+  {"faceRotation", &cfg.faceRotation, 'i', 0, 0, 3}, {"faceIpsPlugin", &cfg.faceIpsPlugin, 'i', 0, 0, 1},
+  {"faceInvert", &cfg.faceInvert, 'i', 0, 0, 1}, {"faceSwapRB", &cfg.faceSwapRB, 'i', 0, 0, 1},
+  {"eyeR", &cfg.eyeR, 'i', 0, 0, 255}, {"eyeG", &cfg.eyeG, 'i', 0, 0, 255}, {"eyeB", &cfg.eyeB, 'i', 0, 0, 255},
+  {"motLFlip", &cfg.motLFlip, 'i', 0, 0, 1}, {"motRFlip", &cfg.motRFlip, 'i', 0, 0, 1},
+  {"driveSpeed", &cfg.driveSpeed, 'i', 0, 0, 255}, {"turnSpeed", &cfg.turnSpeed, 'i', 0, 0, 255},
+  {"tiltZeroUs", &cfg.tiltZeroUs, 'i', 0, 1000, 2000}, {"tiltDirection", &cfg.tiltDirection, 'i', 0, -1, 1},
+  {"tiltUsPerDeg", &cfg.tiltUsPerDeg, 'f', 0, 5, 20},
+  {"soundVolume", &cfg.soundVolume, 'i', 0, 0, 10000}, {"clapLevel", &cfg.clapLevel, 'i', 0, 100, 40000},
+  {"camFlip", &cfg.camFlip, 'i', 0, 0, 1}, {"camMirror", &cfg.camMirror, 'i', 0, 0, 1},
+  {"ballHue", &cfg.ballHue, 'i', 0, 0, 359}, {"darkLevel", &cfg.darkLevel, 'i', 0, 0, 255},
+  {"wifiName", cfg.wifiName, 's', sizeof(cfg.wifiName), 0, 0},
+  {"wifiPassword", cfg.wifiPassword, 's', sizeof(cfg.wifiPassword), 0, 0},
 };
 const int NET_SETTING_COUNT = sizeof(netSettings) / sizeof(netSettings[0]);
+
+// Puts text inside "quotes" in JSON safely (a quote or backslash in a Wi-Fi name cannot break the page).
+void netJsonString(String &j, const char *t) {
+  j += '"';
+  for (; *t; t++) {
+    if (*t == '"' || *t == '\\') { j += '\\'; j += *t; }
+    else if ((unsigned char)*t < 0x20) j += ' ';
+    else j += *t;
+  }
+  j += '"';
+}
+
+// Is v a sensible value for setting i? Numbers only, inside the setting's range.
+bool netSettingValid(int i, float v) {
+  const NetSetting &s = netSettings[i];
+  if (!isfinite(v) || v < s.lo || v > s.hi) return false;
+  if (s.kind == 'i' && v != (float)(int)v) return false;
+  if (!strcmp(s.key, "tiltDirection") && v == 0) return false;   // must be 1 or -1
+  return true;
+}
+
+// Called by the brain (never by the web task), so nothing reads a setting while it changes.
+bool netApplySetting(int i, float v) {
+  if (i < 0 || i >= NET_SETTING_COUNT || netSettings[i].kind == 's' || !netSettingValid(i, v)) return false;
+  if (netSettings[i].kind == 'i') *(int *)netSettings[i].ptr = (int)v;
+  else *(float *)netSettings[i].ptr = v;
+  return true;
+}
+
+// After loading saved settings: any number outside its range goes back to its default.
+void netCheckLoadedSettings() {
+  for (int i = 0; i < NET_SETTING_COUNT; i++) {
+    NetSetting &s = netSettings[i];
+    if (s.kind == 's') continue;
+    float v = s.kind == 'i' ? *(int *)s.ptr : *(float *)s.ptr;
+    if (netSettingValid(i, v)) continue;
+    size_t offset = (uint8_t *)s.ptr - (uint8_t *)&cfg;
+    memcpy(s.ptr, (const uint8_t *)&storeDefaults + offset, s.kind == 'i' ? sizeof(int) : sizeof(float));
+    Serial.printf("Saved setting %s was out of range: back to default\n", s.key);
+  }
+}
 
 esp_err_t netConfigGet(httpd_req_t *req) {
   String j = "{";
@@ -130,7 +174,7 @@ esp_err_t netConfigGet(httpd_req_t *req) {
     if (s.kind == 'i') j += String(*(int *)s.ptr);
     else if (s.kind == 'f') j += String(*(float *)s.ptr, 2);
     else if (strcmp(s.key, "wifiPassword") == 0) j += "\"\"";      // never show the password
-    else { j += "\""; j += (char *)s.ptr; j += "\""; }
+    else netJsonString(j, (char *)s.ptr);
   }
   j += "}";
   return netSendJson(req, j.c_str());
@@ -144,14 +188,22 @@ esp_err_t netConfigSet(httpd_req_t *req) {
   for (int i = 0; i < NET_SETTING_COUNT; i++) {
     NetSetting &s = netSettings[i];
     if (strcmp(s.key, k) != 0) continue;
-    if (s.kind == 'i') *(int *)s.ptr = atoi(v);
-    else if (s.kind == 'f') *(float *)s.ptr = atof(v);
-    else strlcpy((char *)s.ptr, v, s.maxLen);
-    NetCommand c = {};                    // tell the brain, so it can apply the change safely
+    if (s.kind == 's') {                  // text: only used at start-up, so it is safe to store now
+      if (!strcmp(s.key, "name"))         // the name shows on the page and goes to the other Dimer
+        for (char *p = v; *p; p++)
+          if (!isalnum((unsigned char)*p) && *p != ' ' && *p != '-' && *p != '_') *p = '_';
+      strlcpy((char *)s.ptr, v, s.maxLen);
+      return netSendJson(req, "{\"ok\":true}");
+    }
+    char *end;
+    float value = strtof(v, &end);
+    if (end == v || *end != 0 || !netSettingValid(i, value)) return netSendJson(req, "{\"ok\":false}");
+    NetCommand c = {};                    // numbers: the brain changes them itself, between steps
     strlcpy(c.name, "setting", sizeof(c.name));
     c.a = i;
-    xQueueSend(netCommands, &c, 0);
-    return netSendJson(req, "{\"ok\":true}");
+    c.b = value;
+    bool ok = xQueueSend(netCommands, &c, 0) == pdTRUE;
+    return netSendJson(req, ok ? "{\"ok\":true}" : "{\"ok\":false}");
   }
   return netSendJson(req, "{\"ok\":false}");
 }
@@ -246,7 +298,11 @@ void netBegin() {
 
   ArduinoOTA.setHostname(netHostname);
   ArduinoOTA.setPassword(AP_PASSWORD);
-  ArduinoOTA.onStart([]() { netOtaActive = true; visionPaused = true; });
+  ArduinoOTA.onStart([]() {
+    netOtaActive = true;
+    visionPaused = true;
+    if (netOnOtaStart) netOnOtaStart();    // stop the tracks now: the upload blocks the loop
+  });
   ArduinoOTA.onError([](ota_error_t) { netOtaActive = false; visionPaused = false; });
   ArduinoOTA.begin();
 

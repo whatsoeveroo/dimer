@@ -63,6 +63,9 @@ void goTo(State s, unsigned long lengthMs = 0) {
   phaseEndMs = 0;
   Serial.printf("-> %s\n", stateNames[s]);
 }
+// true once the time t has passed. Written this way it still works when millis() wraps
+// back to 0 after 49 days.
+bool timePassed(unsigned long now, unsigned long t) { return (long)(now - t) > 0; }
 bool stateTimeUp() { return millis() - stateStartMs >= stateLengthMs; }
 void addEnergy(float e) { energy = constrain(energy + e, 0, 100); }
 bool awake() { return state != SLEEP && state != BROKEN; }
@@ -74,7 +77,7 @@ void startIdle() {
   stopMotors();
   faceMood(MOOD_NORMAL);
   faceLook(0, 0);
-  if (millis() > manualTiltUntil) tiltTo(0);
+  if (timePassed(millis(), manualTiltUntil)) tiltTo(0);
   goTo(IDLE, random(1500, 5000));
 }
 
@@ -196,20 +199,28 @@ void handleCommand(const NetCommand &c) {
   else if (n == "wake") { if (state == SLEEP) wakeUp(); }
   else if (n == "chase") { chaseOn = c.a != 0; }
   else if (n == "stay") { stayOn = c.a != 0; if (stayOn && state != BROKEN && !busySafety()) startIdle(); }
-  else if (n == "stop") { stopMotors(); if (state != BROKEN) startIdle(); }
+  else if (n == "stop") { stopMotors(); stayOn = true; if (state != BROKEN) startIdle(); }   // stays put until "stay" is switched off
   else if (n == "learnball") { visionLearnedHue = -1; visionLearnBall = true; }
   else if (n == "save") { storeSave(); say(SND_BEEP); faceShowText("Settings saved", "", 1500); }
-  else if (n == "reset") { storeReset(); delay(200); ESP.restart(); }
-  else if (n == "restart") { stopMotors(); delay(200); ESP.restart(); }
+  else if (n == "reset") { motorsSleep(); storeReset(); delay(200); ESP.restart(); }
+  else if (n == "restart") { motorsSleep(); delay(200); ESP.restart(); }
   else if (n == "testL" || n == "testR") {
-    if (state == BROKEN) return;
+    if (state == BROKEN || busySafety() || edgeL || edgeR) return;   // never test-drive at an edge
     int sp = (c.a < 0 ? -1 : 1) * cfg.turnSpeed;
     if (n == "testL") driveSmooth(sp, 0); else driveSmooth(0, sp);
     faceMood(MOOD_FOCUSED);
     goTo(TEST, 1200);
   } else if (n == "tiltzero") { tiltTo(0, 40); manualTiltUntil = millis() + 15000; }
   else if (n == "setting") {
-    const char *k = netSettings[(int)c.a].key;
+    int i = (int)c.a;
+    if (i < 0 || i >= NET_SETTING_COUNT) return;
+    if (!netApplySetting(i, c.b)) return;
+    if (!strncmp(netSettings[i].key, "mot", 3) || !strcmp(netSettings[i].key, "driveSpeed") ||
+        !strcmp(netSettings[i].key, "turnSpeed")) {                   // motor settings: stop first
+      stopMotors();
+      if (state != BROKEN && !busySafety()) startIdle();
+    }
+    const char *k = netSettings[i].key;
     if (!strcmp(k, "faceRotation")) tft.setRotation(cfg.faceRotation);
     if (!strncmp(k, "eye", 3)) faceSetColor(cfg.eyeR, cfg.eyeG, cfg.eyeB);
     if (!strncmp(k, "cam", 3)) visionApplyOrientation();
@@ -223,15 +234,20 @@ void setup() {
   Serial.begin(115200);
   randomSeed(esp_random());
   storeLoad();                  // settings saved from the phone, if any
+  netCheckLoadedSettings();     // ...and none of them out of range
+  // The expander first: if only the XIAO restarted, its pins may still say "drive". This sets
+  // them all low (motor driver asleep) before anything slow happens.
+  bool expOk = expanderBegin();
+  netOnOtaStart = []() { motorsSleep(); };   // a wireless upload stops the tracks straight away
 
   faceBegin();
   faceShowText("Dimer waking up...", "", 20000);
   faceUpdate();
+  micMuteCheck = []() { return soundRecentlyPlayed(); };   // never hear Dimer's own voice as a clap
   micOk = micBegin();           // microphone first: it needs I2S unit 0
   soundOk = soundBegin();
   tiltBegin();
-  bool expOk = expanderBegin();
-  if (expOk) motorsBegin();
+  if (expOk) expOk = motorsBegin();
   if (!visionBegin()) Serial.println("Camera off: check Tools > PSRAM > OPI PSRAM and the camera board.");
   netBegin();
   friendsBegin();
@@ -271,6 +287,10 @@ void loop() {
   while (netGetCommand(cmdIn)) handleCommand(cmdIn);
 
   VisionResult vis = visionOk ? visionGet() : VisionResult{};
+  if (vis.frameMs && millis() - vis.frameMs > 400) {      // old picture (camera stalled): trust nothing in it
+    vis.ballSeen = false;
+    vis.motion = 0;
+  }
   if (motorsMoving() || tiltMoving()) stillSinceMs = now;
   bool visionSteady = vis.frameMs > stillSinceMs + 300;   // picture taken while Dimer was still
 
@@ -282,6 +302,10 @@ void loop() {
     edgeCountR = rawR ? edgeCountR + 1 : 0;
     edgeL = edgeCountL >= 2 || !chipOk;
     edgeR = edgeCountR >= 2 || !chipOk;
+
+    // Lost the chip: we cannot see the table any more. Stop and wait (never back up blind)
+    // until it answers again and shows table under both sensors for a second.
+    if (!chipOk && state != STUCK && state != LIFTED) startStuck();
 
     if (edgeL && edgeR) {
       if (bothEdgesSinceMs == 0) bothEdgesSinceMs = now;
@@ -307,8 +331,7 @@ void loop() {
 
   // 3) Friend (the other Dimer).
   if (now - lastBeaconMs > 2000) { friendsSend(FE_BEACON, faceMoodNow, state); lastBeaconMs = now; }
-  int fe = friendEventIn;
-  friendEventIn = -1;
+  int fe = __atomic_exchange_n(&friendEventIn, -1, __ATOMIC_SEQ_CST);   // take and clear in one step
   if (fe == FE_DANCE && awake() && !busySafety() && state != REMOTE) startDance(false);
   bool canGreet = (state == IDLE || state == WANDER || state == CURIOUS) && !stayOn;
   if (friendNearby() && canGreet && (friendGreetedMs == 0 || now - friendGreetedMs > 60000)) startFriend();
@@ -342,23 +365,24 @@ void loop() {
   }
 
   // 6) A small step of the current state.
+  now = millis();                // fresh time: the steps above may have just changed state
   switch (state) {
     case IDLE: {
       bool canMove = !stayOn;
-      if (chaseOn && canMove && vis.ballSeen && now > chaseCooldownUntil) { startChase(); break; }
+      if (chaseOn && canMove && vis.ballSeen && timePassed(now, chaseCooldownUntil)) { startChase(); break; }
       if (visionSteady && vis.motion > 0.015) {                 // something moved: look at it
         faceLook(vis.motionX, vis.motionY * 0.7);
         nextGlanceMs = now + 1500;
-        if (vis.motionY < -0.4 && now > manualTiltUntil) tiltTo(18, 40);   // movement up high: a person?
+        if (vis.motionY < -0.4 && timePassed(now, manualTiltUntil)) tiltTo(18, 40);   // movement up high: a person?
         if (canMove && vis.motion > 0.05 && fabs(vis.motionX) > 0.4) {
           turnDirection = vis.motionX > 0 ? 1 : -1;
           faceMood(MOOD_SURPRISED);
           goTo(CURIOUS, 6000);
           break;
         }
-      } else if (now > nextGlanceMs) {
+      } else if (timePassed(now, nextGlanceMs)) {
         faceLook(random(-10, 11) / 10.0, random(-5, 6) / 10.0);
-        if (random(5) == 0 && now > manualTiltUntil) tiltTo(random(0, 15), 30);
+        if (random(5) == 0 && timePassed(now, manualTiltUntil)) tiltTo(random(0, 15), 30);
         nextGlanceMs = now + random(800, 2500);
       }
       if (energy < 10) { startSleep(false); break; }
@@ -371,7 +395,7 @@ void loop() {
     }
 
     case WANDER:
-      if (chaseOn && vis.ballSeen && now > chaseCooldownUntil) startChase();
+      if (chaseOn && vis.ballSeen && timePassed(now, chaseCooldownUntil)) startChase();
       else if (stateTimeUp()) startIdle();
       break;
 
@@ -381,17 +405,17 @@ void loop() {
         if (phaseEndMs == 0) {
           phaseEndMs = now + 150 + (unsigned long)(fabs(vis.motionX) * 300);
           driveSmooth(turnDirection * cfg.turnSpeed, -turnDirection * cfg.turnSpeed);
-        } else if (now > phaseEndMs) { stopMotors(); phase++; phaseEndMs = now + 900; }
+        } else if (timePassed(now, phaseEndMs)) { stopMotors(); phase++; phaseEndMs = now + 900; }
       } else {                                                 // looking
         if (visionSteady && vis.motion > 0.015) faceLook(vis.motionX, vis.motionY * 0.7);
-        if (now > phaseEndMs) {
+        if (timePassed(now, phaseEndMs)) {
           if (phase < 7 && visionSteady && vis.motion > 0.03 && fabs(vis.motionX) > 0.35) {
             turnDirection = vis.motionX > 0 ? 1 : -1;
             phase++; phaseEndMs = 0;
           } else startIdle();
         }
       }
-      if (chaseOn && vis.ballSeen && now > chaseCooldownUntil) startChase();
+      if (chaseOn && vis.ballSeen && timePassed(now, chaseCooldownUntil)) startChase();
       else if (stateTimeUp()) startIdle();
       break;
 
@@ -401,7 +425,7 @@ void loop() {
         lastBallMs = now;
         lastBallX = vis.ballX;
         faceLook(vis.ballX, vis.ballY * 0.7);
-        if (now > manualTiltUntil) tiltTo(vis.ballY < -0.5 ? 15 : 0, 30);
+        if (timePassed(now, manualTiltUntil)) tiltTo(vis.ballY < -0.5 ? 15 : 0, 30);
         if (vis.ballSize > 0.10) {                              // close enough: got it!
           stopMotors();
           say(SND_LOVE);
@@ -470,7 +494,10 @@ void loop() {
       break;
 
     case REMOTE: {
-      if (now - remoteLastMs > 600) { remoteX = remoteY = 0; }  // phone stopped sending: stop
+      if (now - remoteLastMs > 600 && (remoteX != 0 || remoteY != 0)) {   // phone stopped sending: stop now
+        remoteX = remoteY = 0;
+        stopMotors();
+      }
       int l = (remoteY + remoteX * 0.7) * 255;
       int r = (remoteY - remoteX * 0.7) * 255;
       if ((edgeL || edgeR) && l + r > 0) {                     // never forward into an edge
@@ -531,12 +558,19 @@ void loop() {
       break;
   }
 
-  // 7) Tracks, face, head.
+  // 7) Last safety check, after every decision above: with an edge under either sensor, the
+  //    only movement allowed is backing straight away from it.
+  if ((edgeL || edgeR) && state != BROKEN) {
+    bool backingAway = state == EDGE_BACK && motorTarget[0] <= 0 && motorTarget[1] <= 0;
+    if (!backingAway && (motorsMoving() || motorTarget[0] != 0 || motorTarget[1] != 0)) stopMotors();
+  }
+
+  // 8) Tracks, face, head.
   motorsUpdate();
   faceUpdate();
   tiltUpdate();
 
-  // 8) Tell the phone page what is going on (5 times a second).
+  // 9) Tell the phone page what is going on (5 times a second).
   if (now - lastStatusMs > 200) {
     lastStatusMs = now;
     char j[700];

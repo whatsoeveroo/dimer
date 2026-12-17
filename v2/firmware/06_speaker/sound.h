@@ -76,8 +76,8 @@ void soundTask(void *) {
     if (xQueueReceive(soundQueue, &s, portMAX_DELAY)) {
       soundPlaying = true;
       playSound(s);
-      soundPlaying = false;
       soundLastEndMs = millis();
+      soundPlaying = uxQueueMessagesWaiting(soundQueue) > 0;   // still more sounds waiting?
     }
   }
 }
@@ -86,14 +86,16 @@ bool soundBegin() {
   speaker.setPins(PIN_I2S_BCLK, PIN_I2S_WS, PIN_I2S_DOUT);
   if (!speaker.begin(I2S_MODE_STD, SOUND_RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO)) return false;
   soundQueue = xQueueCreate(4, sizeof(int));
-  xTaskCreatePinnedToCore(soundTask, "sound", 4096, NULL, 2, NULL, 0);
+  if (!soundQueue) return false;
+  if (xTaskCreatePinnedToCore(soundTask, "sound", 4096, NULL, 2, NULL, 0) != pdPASS) return false;
   return true;
 }
 
 void say(Sound s) {
   if (soundQueue == NULL) return;   // the speaker did not start: stay quiet instead of crashing
   int v = s;
-  xQueueSend(soundQueue, &v, 0);    // if the queue is full, the sound is skipped
+  // Count as "playing" from this moment, so the microphone ignores it from the very start.
+  if (xQueueSend(soundQueue, &v, 0) == pdTRUE) soundPlaying = true;   // queue full: sound skipped
 }
 
 // True while a sound plays and for a short moment after (so the microphone ignores Dimer's own voice).

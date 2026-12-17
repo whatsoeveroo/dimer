@@ -17,14 +17,17 @@
 
 int motorSpeedNow[2] = {0, 0};
 int motorTarget[2] = {0, 0};
+unsigned long motorStoppedAtMs[2] = {0, 0};   // when each track last came to a stop
 unsigned long motorLastRampMs = 0;
 
-void motorsBegin() {
-  ledcAttach(PIN_MOT_L_PWM, 20000, 8);   // 20 kHz, so the motors do not whine; 8 bits = 0-255
-  ledcAttach(PIN_MOT_R_PWM, 20000, 8);
+// Returns false if anything failed; the motor driver then stays asleep.
+bool motorsBegin() {
+  bool ok = ledcAttach(PIN_MOT_L_PWM, 20000, 8);   // 20 kHz, so the motors do not whine; 8 bits = 0-255
+  ok = ledcAttach(PIN_MOT_R_PWM, 20000, 8) && ok;
+  if (!ok) return false;
   ledcWrite(PIN_MOT_L_PWM, 0);
   ledcWrite(PIN_MOT_R_PWM, 0);
-  expSetPin(EXP_MOT_SLEEP, true);        // wake the motor driver
+  return expSetPin(EXP_MOT_SLEEP, true);           // wake the motor driver
 }
 
 // Returns false if the direction could not be set; the track is then stopped.
@@ -40,13 +43,18 @@ bool motorSet(int side, int speed) {
 
   if (speed == 0) {                                      // stop: no need to touch the direction pin
     ledcWrite(pwmPin, dirNow ? 255 : 0);                 // DIR 1 + PWM 255 = brake, DIR 0 + PWM 0 = coast
+    if (motorSpeedNow[side] != 0) motorStoppedAtMs[side] = millis();
     motorSpeedNow[side] = 0;
     return true;
   }
   if (wantReverse != dirNow) {
-    if (motorSpeedNow[side] != 0) {                      // changing direction: stop for 20 ms first
+    // Changing direction: the track must have been stopped for 20 ms first. If not, stop it
+    // now and leave the rest to a later motorsUpdate() (no waiting here).
+    if (motorSpeedNow[side] != 0 || millis() - motorStoppedAtMs[side] < 20) {
+      if (motorSpeedNow[side] != 0) motorStoppedAtMs[side] = millis();
       ledcWrite(pwmPin, dirNow ? 255 : 0);
-      delay(20);
+      motorSpeedNow[side] = 0;
+      return true;
     }
     if (!expSetPin(dirPin, wantReverse)) {               // chip did not answer: stay stopped
       ledcWrite(pwmPin, dirNow ? 255 : 0);
@@ -60,11 +68,18 @@ bool motorSet(int side, int speed) {
   return true;
 }
 
-void drive(int left, int right) {
+// If the chip stops answering while setting a direction, both tracks stop and stay stopped.
+bool drive(int left, int right) {
   motorTarget[MOTOR_LEFT] = constrain(left, -255, 255);
   motorTarget[MOTOR_RIGHT] = constrain(right, -255, 255);
-  motorSet(MOTOR_LEFT, left);
-  motorSet(MOTOR_RIGHT, right);
+  bool ok = motorSet(MOTOR_LEFT, left) && motorSet(MOTOR_RIGHT, right);
+  if (!ok) {
+    motorTarget[0] = motorTarget[1] = 0;
+    ledcWrite(PIN_MOT_L_PWM, expGetPin(EXP_MOT_L_DIR) ? 255 : 0);
+    ledcWrite(PIN_MOT_R_PWM, expGetPin(EXP_MOT_R_DIR) ? 255 : 0);
+    motorSpeedNow[0] = motorSpeedNow[1] = 0;
+  }
+  return ok;
 }
 
 void stopMotors() { drive(0, 0); }
@@ -83,7 +98,7 @@ void motorsUpdate() {
     if (cur == tgt) continue;
     if ((cur > 0 && tgt < 0) || (cur < 0 && tgt > 0)) tgt = 0;    // pass through 0 when reversing
     int next = (cur < tgt) ? min(cur + step, tgt) : max(cur - step, tgt);
-    motorSet(side, next);
+    if (!motorSet(side, next)) { stopMotors(); return; }   // chip did not answer: stop both
   }
 }
 
