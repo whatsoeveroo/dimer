@@ -11,6 +11,17 @@ unsigned long lastChangeMs = 0;
 void setup() {
   Serial.begin(115200);
   faceBegin();
+
+  // A 4-second alignment check: a white frame exactly on the edge of the picture, and
+  // green lines 10 pixels in from each side. On a well-set screen the white frame sits
+  // right at the glass edge, all the way round, with nothing lit outside it.
+  tft.drawRect(0, 0, 160, 80, ST77XX_WHITE);
+  tft.drawFastVLine(10, 0, 80, ST77XX_GREEN);
+  tft.drawFastVLine(149, 0, 80, ST77XX_GREEN);
+  tft.drawFastHLine(0, 10, 160, ST77XX_GREEN);
+  tft.drawFastHLine(0, 69, 160, ST77XX_GREEN);
+  delay(4000);
+  tft.fillScreen(ST77XX_BLACK);
   Serial.println("Face test started");
 }
 

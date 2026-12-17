@@ -60,7 +60,13 @@ const EyeShape MOOD_SHAPES[MOOD_COUNT][2] = {
 };
 
 // CS is wired to GND and RES to 3V3, so we pass -1 for both.
-Adafruit_ST7735 tft(&SPI, -1, PIN_LCD_DC, -1);
+// FACE_RES_PIN: if the screen's RES wire goes to a XIAO pin (instead of 3V3), put that pin
+// here (e.g. D2). The library then resets the screen properly at every start, so it can
+// never miss its start-up, even after an upload without unplugging.
+#ifndef FACE_RES_PIN
+#define FACE_RES_PIN -1
+#endif
+Adafruit_ST7735 tft(&SPI, -1, PIN_LCD_DC, FACE_RES_PIN);
 GFXcanvas16 faceCanvas(160, 80);
 
 Mood faceMoodNow = MOOD_NORMAL;
