@@ -258,21 +258,31 @@ void faceSend() {
     }
     if (lit) { if (y < y0) y0 = y; y1 = y; }
   }
-  if (!faceSendAll && hash == lastHash) return;   // same picture as last time
-  lastHash = hash;
-  int from = faceSendAll ? 0 : min(y0, lastY0), to = faceSendAll ? 79 : max(y1, lastY1);
-  faceSendAll = false;
-  lastY0 = y1 >= 0 ? y0 : 80;
-  lastY1 = y1;
+  // Rolling refresh: every call also re-sends 2 more rows, so the whole screen is redrawn about
+  // every 1.3 s. A row scrambled by electrical noise (motors, loose wire) heals by itself.
+  static int sweepY = 0;
+  bool changed = faceSendAll || hash != lastHash;
+  int from = 80, to = -1;
+  if (changed) {
+    from = faceSendAll ? 0 : min(y0, lastY0);
+    to = faceSendAll ? 79 : max(y1, lastY1);
+    lastHash = hash;
+    faceSendAll = false;
+    lastY0 = y1 >= 0 ? y0 : 80;
+    lastY1 = y1;
+  }
 
   tft.startWrite();
-  for (int y = from; y <= to; y++) {
+  for (int y = 0; y < 80; y++) {
+    bool sweep = (y == sweepY || y == sweepY + 1);
+    if (!sweep && (y < from || y > to)) continue;
     const uint16_t *p = pixels + y * 160;
     for (int x = 0; x < 160; x++) { row[x * 2] = p[x] >> 8; row[x * 2 + 1] = p[x] & 0xFF; }
     tft.setAddrWindow(0, y, 160, 1);
     SPI.writeBytes(row, sizeof(row));
   }
   tft.endWrite();
+  sweepY = (sweepY + 2) % 80;
 }
 
 void faceUpdate() {
