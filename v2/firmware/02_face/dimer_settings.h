@@ -15,7 +15,7 @@
 #define FACE_SWAP_RB      0
 // The screen's RES wire on XIAO pin D2 (free while only the head is built), so the program
 // resets the screen at every start. Lesson 9 and 10 use D2 for the head servo instead.
-#define FACE_RES_PIN      D2
+// #define FACE_RES_PIN   D2   // only when the screen RES wire goes to D2 (head-only setup); D2 is the servo now
 // Eye colour as red, green, blue (0-255 each).
 #define FACE_EYE_R        40
 #define FACE_EYE_G        220
