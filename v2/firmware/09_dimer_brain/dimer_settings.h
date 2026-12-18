@@ -21,7 +21,7 @@
 // ---------- Tracks (lesson 4) ----------
 // If a track runs backwards when it should go forwards, change its 0 to 1.
 #define MOT_L_FLIP        0
-#define MOT_R_FLIP        0
+#define MOT_R_FLIP        1
 // Cruising speed, 0-255. Start slow.
 #define DRIVE_SPEED       150
 #define TURN_SPEED        150
