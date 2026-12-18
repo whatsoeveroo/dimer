@@ -35,8 +35,8 @@
 #define TILT_US_PER_DEG   11.0
 
 // ---------- Voice (lesson 6) ----------
-// Loudness, 0-10000. 3000 is polite, 8000 is loud.
-#define SOUND_VOLUME      3000
+// Loudness, 0-10000. 3000 is quiet, 5000 is normal, 8000 is loud.
+#define SOUND_VOLUME      5000
 
 // ---------- Ears (lesson 7) ----------
 // How loud a clap must be (see the number lesson 7 prints when you clap).

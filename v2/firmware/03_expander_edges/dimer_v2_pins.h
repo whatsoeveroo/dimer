@@ -45,6 +45,9 @@
 
 // Face display (0.96 inch ST7735, SPI). CS wired to GND, RES and BLK wired to 3V3 (use a 1-to-3 dupont splitter
 // from the XIAO 3V3 pin). RES is not driven, so send the software reset command (0x01) and wait 120 ms at start-up.
+// Head-only bench setup (Dec 2026): RES moved to D2, so the program resets the screen at every start
+// (FACE_RES_PIN D2 in 02_face/dimer_settings.h). When the body is built, D2 is the servo: move RES to
+// PCA9534 P5 instead (the expander code must then pulse P5 before faceBegin).
 #define PIN_LCD_SCK    D8
 #define PIN_LCD_DC     D9
 #define PIN_LCD_MOSI   D10

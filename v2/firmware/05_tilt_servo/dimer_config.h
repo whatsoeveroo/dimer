@@ -48,7 +48,7 @@
 #define TILT_US_PER_DEG 11.0
 #endif
 #ifndef SOUND_VOLUME
-#define SOUND_VOLUME 3000
+#define SOUND_VOLUME 5000
 #endif
 #ifndef CLAP_LEVEL
 #define CLAP_LEVEL 6000

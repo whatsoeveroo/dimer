@@ -20,23 +20,37 @@ volatile bool soundPlaying = false;
 volatile unsigned long soundLastEndMs = 0;
 float soundPhase = 0;
 
-// Plays a tone that slides from startHz to endHz over ms milliseconds.
-void playSweep(float startHz, float endHz, int ms) {
+// One "syllable" of Dimer's voice: a pitch glide with a soft start and a gentle fade.
+// curve > 1 holds the start pitch longer, then swoops; curve < 1 swoops first, then settles.
+// wobble adds a little vibrato (in Hz), which sounds alive on longer notes.
+void chirp(float startHz, float endHz, int ms, float curve = 1.0, float wobble = 0) {
   const int CHUNK = 128;
   int16_t buf[CHUNK];
   int total = SOUND_RATE * ms / 1000;
-  int fade = SOUND_RATE / 200;                    // 5 ms fade in and out, so it does not click
+  int attack = SOUND_RATE * 4 / 1000;                     // 4 ms soft start: no click
+  int release = min(total / 3, SOUND_RATE * 25 / 1000);   // up to 25 ms fade at the end
+  // Settings use 0-10000; full scale is 32767. The x2.2 keeps 10000 just below clipping.
+  float amp = cfg.soundVolume * 2.2f / 1.25f;
+  float ratio = endHz / startHz;
   for (int i = 0; i < total; i += CHUNK) {
     int n = min(CHUNK, total - i);
     for (int k = 0; k < n; k++) {
       int s = i + k;
-      float hz = startHz + (endHz - startHz) * s / total;
+      float t = (float)s / total;
+      // Glide on a musical (log) scale, so up and down slides sound even.
+      float hz = startHz * powf(ratio, powf(t, curve));
+      if (wobble > 0) hz += wobble * sinf(2 * PI * 7.0f * s / SOUND_RATE);   // 7 Hz vibrato
       soundPhase += 2 * PI * hz / SOUND_RATE;
       if (soundPhase > 2 * PI) soundPhase -= 2 * PI;
-      float env = 1.0;
-      if (s < fade) env = (float)s / fade;
-      if (total - s < fade) env = (float)(total - s) / fade;
-      buf[k] = (int16_t)(sin(soundPhase) * cfg.soundVolume * env);
+      float env = 1.0f - 0.25f * t;                         // slight fade across the note
+      if (s < attack) env *= (float)s / attack;
+      if (total - s < release) {
+        float r = (float)(total - s) / release;
+        env *= r * r;                                       // smooth tail
+      }
+      // A pure sine plus a soft second harmonic: rounder and "cuter" than a bare beep.
+      float v = sinf(soundPhase) + 0.25f * sinf(2 * soundPhase);
+      buf[k] = (int16_t)(v * amp * env);
     }
     speaker.write((uint8_t *)buf, n * sizeof(int16_t));
   }
@@ -48,24 +62,42 @@ void playSilence(int ms) {
   for (int i = 0; i < total; i += 128) speaker.write((uint8_t *)buf, sizeof(buf));
 }
 
-void playNote(float hz, int ms) { playSweep(hz, hz, ms); playSilence(20); }
+// Kept so older lessons still compile: a plain straight slide.
+void playSweep(float startHz, float endHz, int ms) { chirp(startHz, endHz, ms); }
 
+// Short, bouncy note followed by a tiny gap, for little tunes.
+void blip(float hz, int ms, int gap = 25) { chirp(hz * 0.94f, hz, ms, 0.4f); playSilence(gap); }
+
+// Every sound is built from chirps. Pitches sit between 700 and 3000 Hz,
+// where a small speaker is clearest.
 void playSound(int s) {
   switch (s) {
-    case SND_BEEP:     playSweep(1200, 1200, 80); break;
-    case SND_HELLO:    playSweep(600, 1200, 120); playSilence(40); playSweep(900, 1600, 160); break;
-    case SND_HAPPY:    playSweep(900, 1400, 80); playSweep(1400, 1100, 80); playSweep(1100, 1800, 120); break;
-    case SND_QUESTION: playSweep(700, 700, 90); playSweep(700, 1500, 200); break;
-    case SND_SCARED:   playSweep(2000, 700, 120); playSilence(30); playSweep(2000, 700, 120); break;
-    case SND_SLEEPY:   playSweep(900, 300, 500); break;
-    case SND_WHEE:     playSweep(500, 2200, 450); break;
-    case SND_LOVE:     playSweep(800, 1000, 150); playSweep(1000, 800, 150); playSilence(60);
-                       playSweep(800, 1000, 150); playSweep(1000, 700, 250); break;
-    case SND_DANCE:    playNote(784, 120); playNote(988, 120); playNote(1175, 120); playNote(988, 120);
-                       playNote(1319, 240); break;
-    case SND_FRIEND:   playSweep(700, 1400, 100); playSilence(40); playSweep(700, 1400, 100);
-                       playSilence(40); playSweep(1400, 2000, 200); break;
-    case SND_FOUND:    playSweep(1000, 2000, 90); playSweep(2000, 1600, 90); break;
+    case SND_BEEP:      // a tiny "bip"
+      chirp(1900, 2100, 60, 0.5); break;
+    case SND_HELLO:     // "hi-hi!" rising, friendly
+      chirp(1100, 1700, 90, 0.6); playSilence(35);
+      chirp(1300, 2300, 150, 0.7, 25); break;
+    case SND_HAPPY:     // three bouncy hops up
+      blip(1400, 60); blip(1750, 60); chirp(2000, 2600, 130, 0.5, 30); break;
+    case SND_QUESTION:  // "hm?" holds, then curls up at the end
+      chirp(1100, 1150, 110); playSilence(20); chirp(1150, 2200, 220, 2.5); break;
+    case SND_SCARED:    // quick wobbly yelp down, twice
+      chirp(2800, 1500, 110, 0.5, 60); playSilence(40); chirp(2600, 1300, 140, 0.5, 60); break;
+    case SND_SLEEPY:    // slow yawn: up a little, then a long sigh down
+      chirp(900, 1200, 180, 0.6); chirp(1200, 650, 520, 1.6, 12); break;
+    case SND_WHEE:      // big swoop up with a happy wobble on top
+      chirp(800, 2700, 380, 1.8); chirp(2700, 2500, 160, 1.0, 45); break;
+    case SND_LOVE:      // two soft "oo-ooh" coos
+      chirp(1300, 1700, 140, 0.5); chirp(1700, 1250, 200, 1.4, 15); playSilence(70);
+      chirp(1300, 1700, 140, 0.5); chirp(1700, 1100, 280, 1.4, 15); break;
+    case SND_DANCE:     // a little bouncy tune
+      blip(1319, 90); blip(1568, 90); blip(1976, 90); blip(1568, 90);
+      blip(2093, 90); chirp(2349, 2637, 200, 0.4, 35); break;
+    case SND_FRIEND:    // excited "hey! hey! yay!"
+      chirp(1200, 1800, 80, 0.5); playSilence(40); chirp(1200, 1800, 80, 0.5); playSilence(40);
+      chirp(1500, 2600, 220, 0.6, 35); break;
+    case SND_FOUND:     // "ta-da!" up, with a quick sparkle
+      blip(1568, 70, 15); chirp(2093, 2500, 160, 0.4, 40); break;
   }
   playSilence(30);
 }
