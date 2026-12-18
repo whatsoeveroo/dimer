@@ -33,7 +33,7 @@
 // Servo pulse (in microseconds) where the head looks straight ahead.
 #define TILT_ZERO_US      1500
 // 1 if a bigger angle lifts the head up, -1 if it pushes the head down.
-#define TILT_DIRECTION    1
+#define TILT_DIRECTION    -1
 // About 11 microseconds per degree for an SG90.
 #define TILT_US_PER_DEG   11.0
 
