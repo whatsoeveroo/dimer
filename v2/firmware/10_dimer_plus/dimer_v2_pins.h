@@ -24,10 +24,15 @@
 // (P0, P1, P4 outputs; the rest inputs), then set P4 = 1 to wake the motor driver.
 // Before reversing a motor, set its PWM to 0 for ~20 ms.
 
-// Head tilt servo (SG90). 0 deg = looking ahead, about 25 deg = looking up. Do not drive past the stop.
+// Head tilt servo (SG90). 0 deg = the resting position (already tilted up; the head never looks down),
+// TILT_MAX_DEG = looking further up. Do not drive past the stops.
 #define PIN_SERVO_TILT D2
 #define TILT_MIN_DEG   0
 #define TILT_MAX_DEG   25
+// Hard pulse limits, checked on every pulse whatever the settings say. With the servo as fitted,
+// a LONGER pulse moves the head DOWN, so no pulse may be longer than the resting one (1225 us).
+#define TILT_SAFE_REST_US  1225   // lowest head position allowed (the resting position)
+#define TILT_SAFE_UP_US     950   // highest head position allowed
 
 // I2C bus: PCA9534 expander (address 0x20). Registers: 0x00 input, 0x01 output, 0x02 polarity, 0x03 config (1 = input)
 #define PIN_I2C_SDA    D4

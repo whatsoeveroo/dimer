@@ -1,4 +1,4 @@
-// Head tilt servo (SG90). Angles are in degrees: 0 = looking ahead, TILT_MAX_DEG = looking up.
+// Head tilt servo (SG90). Angles are in degrees: 0 = resting (the lowest it may go), TILT_MAX_DEG = looking up.
 // The head moves smoothly to the target; call tiltUpdate() often (every loop).
 #pragma once
 #include "dimer_v2_pins.h"
@@ -10,6 +10,8 @@ float tiltSpeedDegPerSec = 60;
 unsigned long tiltLastMs = 0;
 
 void tiltWriteMicros(int us) {           // raw pulse length; 20 ms between pulses
+  // Never below the resting position, whatever a setting or test asks for.
+  us = constrain(us, min(TILT_SAFE_UP_US, TILT_SAFE_REST_US), max(TILT_SAFE_UP_US, TILT_SAFE_REST_US));
   ledcWrite(PIN_SERVO_TILT, (uint32_t)(us * 16383.0 / 20000.0));
 }
 

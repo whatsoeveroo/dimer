@@ -31,8 +31,9 @@
 #define TURN_SPEED        150
 
 // ---------- Head tilt (lesson 5) ----------
-// Servo pulse (in microseconds) where the head looks straight ahead.
-#define TILT_ZERO_US      1500
+// Servo pulse (in microseconds) for the resting position: the head tilted 25 degrees up.
+// The head never goes lower than this (see TILT_SAFE_REST_US in dimer_v2_pins.h).
+#define TILT_ZERO_US      1225
 // 1 if a bigger angle lifts the head up, -1 if it pushes the head down.
 #define TILT_DIRECTION    -1
 // About 11 microseconds per degree for an SG90.

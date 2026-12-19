@@ -7,7 +7,7 @@
 Preferences storePrefs;
 const DimerConfig storeDefaults = cfg;   // the values from dimer_settings.h, before anything is loaded
 
-#define STORE_VERSION 3   // raise this by 1 whenever DimerConfig changes
+#define STORE_VERSION 4   // raise this by 1 whenever DimerConfig changes
 
 void storeLoad() {
   storePrefs.begin("dimer", true);

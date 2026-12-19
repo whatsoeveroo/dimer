@@ -45,10 +45,10 @@
 #define TURN_SPEED 150
 #endif
 #ifndef TILT_ZERO_US
-#define TILT_ZERO_US 1500
+#define TILT_ZERO_US 1225
 #endif
 #ifndef TILT_DIRECTION
-#define TILT_DIRECTION 1
+#define TILT_DIRECTION -1
 #endif
 #ifndef TILT_US_PER_DEG
 #define TILT_US_PER_DEG 11.0

@@ -12,6 +12,7 @@
 #include <ESPmDNS.h>
 #include <ArduinoOTA.h>
 #include "esp_http_server.h"
+#include "dimer_v2_pins.h"
 #include "dimer_config.h"
 #include "vision.h"
 #include "webpage.h"
@@ -115,7 +116,7 @@ NetSetting netSettings[] = {
   {"motLFlip", &cfg.motLFlip, 'i', 0, 0, 1}, {"motRFlip", &cfg.motRFlip, 'i', 0, 0, 1},
   {"motLTrim", &cfg.motLTrim, 'i', 0, 50, 150}, {"motRTrim", &cfg.motRTrim, 'i', 0, 50, 150},
   {"driveSpeed", &cfg.driveSpeed, 'i', 0, 0, 255}, {"turnSpeed", &cfg.turnSpeed, 'i', 0, 0, 255},
-  {"tiltZeroUs", &cfg.tiltZeroUs, 'i', 0, 1000, 2000}, {"tiltDirection", &cfg.tiltDirection, 'i', 0, -1, 1},
+  {"tiltZeroUs", &cfg.tiltZeroUs, 'i', 0, TILT_SAFE_UP_US, TILT_SAFE_REST_US}, {"tiltDirection", &cfg.tiltDirection, 'i', 0, -1, 1},
   {"tiltUsPerDeg", &cfg.tiltUsPerDeg, 'f', 0, 5, 20},
   {"soundVolume", &cfg.soundVolume, 'i', 0, 0, 10000}, {"clapLevel", &cfg.clapLevel, 'i', 0, 100, 40000},
   {"camFlip", &cfg.camFlip, 'i', 0, 0, 1}, {"camMirror", &cfg.camMirror, 'i', 0, 0, 1},

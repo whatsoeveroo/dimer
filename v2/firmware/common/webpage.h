@@ -37,7 +37,7 @@ details summary{cursor:pointer;color:var(--dim)}.note{color:var(--dim);font-size
 
 <section class="card"><h2>Drive</h2>
 <div class="drive"><div id="pad"><div id="knob"></div></div>
-<div class="vslider"><span>head up</span><input id="tilt" type="range" min="0" max="25" value="0"><span>ahead</span></div></div>
+<div class="vslider"><span>head up</span><input id="tilt" type="range" min="0" max="25" value="0"><span>rest</span></div></div>
 <p class="note">Drag to drive. Dimer still refuses to drive off the table edge.</p></section>
 
 <section class="card"><h2>Do something</h2><div class="row">
@@ -56,7 +56,7 @@ details summary{cursor:pointer;color:var(--dim)}.note{color:var(--dim);font-size
 
 <section class="card"><details><summary>Track and head tests (hold Dimer in the air)</summary>
 <div class="row" style="margin-top:10px"><button data-c="testL" data-a="1">Left forward</button><button data-c="testL" data-a="-1">Left back</button>
-<button data-c="testR" data-a="1">Right forward</button><button data-c="testR" data-a="-1">Right back</button><button data-c="tiltzero">Head to zero</button></div>
+<button data-c="testR" data-a="1">Right forward</button><button data-c="testR" data-a="-1">Right back</button><button data-c="tiltzero">Head to rest</button></div>
 <p class="note">A track that runs the wrong way: set its flip to 1 below. Head not looking straight ahead at zero: nudge "Head zero pulse" by 10 at a time.</p></details></section>
 </main>
 <script>
@@ -87,7 +87,7 @@ pad.onpointerup=end;pad.onpointercancel=end;
 const HELP={name:['Name','shown on the page and to the other Dimer'],faceRotation:['Face rotation','1 or 3; swap if upside down'],
 faceIpsPlugin:['Screen type','0 or 1: change if shapes look slanted or shifted (restart)'],faceInvert:['Invert colours','0 or 1: change if the background is white (restart)'],faceSwapRB:['Swap red/blue','0 or 1: change if the eyes are yellow (restart)'],eyeR:['Eye red','0-255'],eyeG:['Eye green','0-255'],eyeB:['Eye blue','0-255'],
 motLFlip:['Left track flip','1 if it runs backwards'],motRFlip:['Right track flip','1 if it runs backwards'],motLTrim:['Left track strength','percent, 100 = normal'],motRTrim:['Right track strength','percent, 100 = normal; raise it if the robot curves right'],driveSpeed:['Drive speed','0-255'],turnSpeed:['Turn speed','0-255'],
-tiltZeroUs:['Head zero pulse','microseconds where the head looks ahead'],tiltDirection:['Head direction','1 or -1'],tiltUsPerDeg:['Head pulse per degree','about 11'],
+tiltZeroUs:['Head zero pulse','microseconds for the resting position (lowest allowed)'],tiltDirection:['Head direction','1 or -1'],tiltUsPerDeg:['Head pulse per degree','about 11'],
 soundVolume:['Volume','0-10000'],clapLevel:['Clap level','see loudness below while you clap'],camFlip:['Camera upside down','0 or 1'],camMirror:['Camera mirrored','0 or 1'],
 ballHue:['Ball colour (hue)','0 red, 20 orange, 60 yellow, 120 green, 220 blue, 300 pink'],darkLevel:['Dark level','room brightness that means night'],
 wifiName:['Home Wi-Fi name','empty = Dimer makes its own Wi-Fi (restart)'],wifiPassword:['Home Wi-Fi password','hidden once set (restart)']};
