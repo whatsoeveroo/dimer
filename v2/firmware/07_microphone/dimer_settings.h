@@ -25,7 +25,7 @@
 // Track strength in percent (100 = normal). If the robot curves to one side, raise the
 // weaker track a little, e.g. 110.
 #define MOT_L_TRIM        100
-#define MOT_R_TRIM        112
+#define MOT_R_TRIM        100
 // Cruising speed, 0-255. Start slow.
 #define DRIVE_SPEED       150
 #define TURN_SPEED        150
