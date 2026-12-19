@@ -24,10 +24,17 @@
 // (P0, P1, P4 outputs; the rest inputs), then set P4 = 1 to wake the motor driver.
 // Before reversing a motor, set its PWM to 0 for ~20 ms.
 
-// Head tilt servo (SG90). 0 deg = looking ahead, about 25 deg = looking up. Do not drive past the stop.
+// Head tilt servo (SG90). 0 deg = the resting position (tilted up), TILT_MAX_DEG = the nod's lowest point.
+// The head never goes below TILT_SAFE_REST_US or above TILT_SAFE_UP_US. Do not drive past the stops.
 #define PIN_SERVO_TILT D2
 #define TILT_MIN_DEG   0
-#define TILT_MAX_DEG   25
+#define TILT_MAX_DEG   1 
+// Hard pulse limits, checked on every pulse whatever the settings say. With the servo as fitted,
+// a LONGER pulse moves the head DOWN, so no pulse may be longer than the resting one (1225 us).
+#define TILT_SAFE_REST_US  1225   // lowest head position allowed (the bottom of a nod)
+#define TILT_SAFE_UP_US    1214   // highest head position allowed (the resting position)
+#define TILT_MAX_SPEED_DPS   20   // fastest head move, degrees per second (slow and gentle)
+#define TILT_RELAX_MS       500   // after a move, hold this long, then stop the pulses so the servo rests quietly
 
 // I2C bus: PCA9534 expander (address 0x20). Registers: 0x00 input, 0x01 output, 0x02 polarity, 0x03 config (1 = input)
 #define PIN_I2C_SDA    D4
@@ -45,6 +52,9 @@
 
 // Face display (0.96 inch ST7735, SPI). CS wired to GND, RES and BLK wired to 3V3 (use a 1-to-3 dupont splitter
 // from the XIAO 3V3 pin). RES is not driven, so send the software reset command (0x01) and wait 120 ms at start-up.
+// Head-only bench setup (Dec 2026): RES moved to D2, so the program resets the screen at every start
+// (FACE_RES_PIN D2 in 02_face/dimer_settings.h). When the body is built, D2 is the servo: move RES to
+// PCA9534 P5 instead (the expander code must then pulse P5 before faceBegin).
 #define PIN_LCD_SCK    D8
 #define PIN_LCD_DC     D9
 #define PIN_LCD_MOSI   D10
