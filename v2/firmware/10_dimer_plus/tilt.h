@@ -33,6 +33,9 @@ void tiltWriteDeg(float deg) {
 
 void tiltBegin() {
   if (!TILT_ENABLED) {                   // keep the signal wire quiet so the servo stays limp
+#if defined(FACE_RES_PIN)
+    if (FACE_RES_PIN == PIN_SERVO_TILT) return;   // D2 is the screen's RES wire now: leave it alone
+#endif
     pinMode(PIN_SERVO_TILT, OUTPUT);
     digitalWrite(PIN_SERVO_TILT, LOW);
     return;
