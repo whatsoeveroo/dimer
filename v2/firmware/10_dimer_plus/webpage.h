@@ -14,12 +14,16 @@ body{margin:0;background:var(--bg);color:var(--text);font:17px/1.35 -apple-syste
 header{position:sticky;top:0;z-index:5;padding:12px 18px 10px;background:rgba(0,0,0,.72);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-bottom:.5px solid var(--sep)}
 header h1{font:700 30px/1.1 -apple-system,"SF Pro Display",system-ui,sans-serif;letter-spacing:-.02em;margin:0}
 .sub{display:flex;gap:6px;margin-top:6px}.chip{font-size:13px;color:var(--dim);background:var(--group);padding:3px 10px;border-radius:99px}
-main{max-width:640px;margin:0 auto;padding:14px 16px 40px;display:grid;gap:22px}
+main{max-width:640px;margin:0 auto;padding:14px 16px 40px;display:grid;grid-template-columns:minmax(0,1fr);gap:22px}
 h2{font-size:13px;font-weight:400;color:var(--dim);text-transform:uppercase;letter-spacing:.02em;margin:0 0 7px 16px}
 .group{background:var(--group);border-radius:var(--r);overflow:hidden}
 .pad{padding:14px 16px}
-.camwrap{position:relative;width:min(100%,320px);margin:0 auto;aspect-ratio:3/4;background:#000;overflow:hidden;border-radius:var(--r)}
-#cam{position:absolute;left:50%;top:50%;width:133.34%;height:75%;object-fit:cover;transform:translate(-50%,-50%) rotate(90deg)}
+.camwrap{position:relative;width:100%;margin:0 auto;aspect-ratio:4/3;background:#000;overflow:hidden;border-radius:var(--r)}
+.camwrap.side{width:min(100%,300px);aspect-ratio:3/4}
+#cam{position:absolute;left:50%;top:50%;width:100%;height:100%;object-fit:cover;transform:translate(-50%,-50%)}.camwrap.side #cam{width:133.34%;height:75%}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#stopbig{background:var(--red);color:#fff;font-weight:700;font-size:18px;padding:13px 30px;border-radius:99px}
+.camrow{display:flex;justify-content:center;margin-top:10px}.camrow button{padding:8px 16px;border-radius:99px;font-size:14px}
 .note{color:var(--dim);font-size:13px;margin:8px 16px 0}
 .cell{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:46px;padding:0 16px;border-top:.5px solid var(--sep)}.cell:first-child{border-top:0}
 .cell span{flex:1}
@@ -44,12 +48,12 @@ button:active{opacity:.6}button.tint{color:var(--blue)}button.danger{color:var(-
 details summary{list-style:none;padding:13px 16px;cursor:pointer;color:var(--blue)}details summary::-webkit-details-marker{display:none}
 .edge-ok{color:var(--green)}.edge-no{color:var(--red)}
 </style></head><body>
-<header><h1 id="name">Dimer</h1><div class="sub"><span class="chip" id="state">...</span><span class="chip" id="mood">...</span></div></header>
+<header><div class="top"><h1 id="name">Dimer</h1><button id="stopbig" data-c="stop">STOP</button></div><div class="sub"><span class="chip" id="state">...</span><span class="chip" id="mood">...</span></div></header>
 <main>
-<section><div class="camwrap"><img id="cam" alt="camera"></div><p class="note" id="camnote"></p></section>
+<section><div class="camwrap side" id="cambox"><img id="cam" alt="camera"></div><div class="camrow"><button class="tint" data-c="camturn">Turn picture</button></div><p class="note" id="camnote"></p></section>
 
 <section><h2>Drive</h2><div class="group pad"><div id="pad"><div id="knob"></div></div>
-<p class="note" style="text-align:center;margin:6px 0 0">Drag to drive. Dimer still stops at table edges.</p></div></section>
+<p class="note" style="text-align:center;margin:6px 0 0">Drag to drive. Stay put is on at every start; switch it off and Dimer drives around by itself.</p></div></section>
 
 <section><h2>Behaviour</h2><div class="group">
 <div class="cell"><span>Stay put</span><button class="switch" id="stay" data-t="stay" aria-label="Stay put"></button></div>
@@ -58,7 +62,7 @@ details summary{list-style:none;padding:13px 16px;cursor:pointer;color:var(--blu
 
 <section><h2>Do something</h2><div class="group pad"><div class="grid">
 <button class="tint" data-c="hello">Say hello</button><button class="tint" data-c="dance">Dance</button><button class="tint" data-c="sleep">Sleep</button>
-<button class="tint" data-c="wake">Wake up</button><button class="tint" data-c="learnball">Learn ball</button><button class="danger" data-c="stop">Stop</button></div>
+<button class="tint" data-c="wake">Wake up</button><button class="tint" data-c="learnball">Learn ball</button></div>
 <p class="note" style="margin:10px 0 0">Learn ball: hold the ball in the middle of the picture, then tap.</p></div></section>
 
 <section><h2>Moods</h2><div class="group"><div class="scroll" id="moods"></div></div></section>
@@ -117,13 +121,15 @@ fetch('/api/config').then(r=>r.json()).then(c=>{$('#name').textContent=c.name;
 function stat(label,val,frac){return `<div class="stat"><b>${label}</b>${val}${frac!=null?`<div class="bar"><i style="width:${Math.round(Math.max(0,Math.min(1,frac))*100)}%"></i></div>`:''}</div>`}
 async function poll(){try{const s=await (await fetch('/api/status')).json();
   $('#state').textContent=s.state;$('#mood').textContent=s.mood;
+  if(s.camturn!==undefined){$('#cambox').classList.toggle('side',s.camturn%180!==0);cam.style.transform=`translate(-50%,-50%) rotate(${s.camturn}deg)`}
+  if(!s.driving)$('#camnote').textContent='Tracks are switched off after a fault. Restart Dimer to drive again.';
   $('#chase').classList.toggle('on',!!s.chase);$('#stay').classList.toggle('on',!!s.stay);
   const e=v=>v?'<span class="edge-no">no table</span>':'<span class="edge-ok">table</span>';
   $('#stats').innerHTML=stat('Energy',s.energy+' %',s.energy/100)+stat('Edge left',e(s.edgeL))+stat('Edge right',e(s.edgeR))+
    stat('Loudness',s.loud,s.loud/20000)+stat('Room light',s.light,s.light/255)+stat('Movement seen',Math.round(s.motion*100)+' %',s.motion*3)+
    stat('Ball',s.ball?`seen, ${Math.round(s.ballSize*1000)/10} %`:'not seen')+
    stat('Tracks',`L ${s.motL} / R ${s.motR}`)+stat('Friend',s.friend?`${s.friend} (${s.friendRssi} dBm)`:'none nearby')+
-   stat('Camera',s.cam?s.fps+' fps':'off')+stat('Up time',Math.round(s.up/60)+' min')+stat('Address',s.ip)+stat('Free memory',Math.round(s.heap/1024)+' KB');
+   stat('Camera',s.cam?s.fps+' fps':'off')+stat('Up time',Math.round(s.up/60)+' min')+stat('Last start',s.reset)+stat('Track faults',s.faults)+stat('Wi-Fi signal',s.rssi?s.rssi+' dBm'+(s.rssi>-67?' good':s.rssi>-75?' weak':' very weak'):'no home Wi-Fi')+stat('Address',s.ip)+stat('Build',s.build+' / '+s.part)+stat('Free memory',Math.round(s.heap/1024)+' KB');
 }catch(e){$('#state').textContent='offline'}setTimeout(poll,400)}
 poll();
 </script></body></html>)rawpage";

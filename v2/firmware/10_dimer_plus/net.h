@@ -9,6 +9,7 @@
 // it puts commands in a queue (netCommands) that the brain picks up in its loop.
 #pragma once
 #include <WiFi.h>
+#include "esp_mac.h"
 #include <ESPmDNS.h>
 #include <ArduinoOTA.h>
 #include "esp_http_server.h"
@@ -281,7 +282,7 @@ void netBegin() {
   netCommands = xQueueCreate(16, sizeof(NetCommand));
 
   uint8_t mac[6];
-  WiFi.macAddress(mac);
+  esp_read_mac(mac, ESP_MAC_WIFI_STA);    // works before Wi-Fi is on (WiFi.macAddress gives 00:00 here)
   snprintf(netApName, sizeof(netApName), "%s-%02X%02X", cfg.name, mac[4], mac[5]);
   snprintf(netHostname, sizeof(netHostname), "dimer-%02x%02x", mac[4], mac[5]);
 
@@ -289,10 +290,12 @@ void netBegin() {
   WiFi.setHostname(netHostname);
   WiFi.setSleep(false);                   // quicker replies for the joystick
   WiFi.softAP(netApName, AP_PASSWORD, 1);
+  WiFi.setAutoReconnect(false);           // netUpdate() retries, but never while a phone uses Dimer's own Wi-Fi
   if (strlen(cfg.wifiName) > 0) {
     WiFi.begin(cfg.wifiName, cfg.wifiPassword);
     unsigned long start = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - start < 8000) delay(100);
+    if (WiFi.status() != WL_CONNECTED) WiFi.disconnect();   // searching on would disturb Dimer's own Wi-Fi
   }
 
   MDNS.begin(netHostname);
@@ -300,7 +303,7 @@ void netBegin() {
 
   ArduinoOTA.setHostname(netHostname);
   ArduinoOTA.setPassword(AP_PASSWORD);
-  ArduinoOTA.setTimeout(8000);   // wait up to 8 s for data, so a stalling Wi-Fi link doesn't end the update
+  ArduinoOTA.setTimeout(8000);            // wait out stalls on slow Wi-Fi (normally it gives up after 1 s)
   ArduinoOTA.onStart([]() {
     netOtaActive = true;
     visionPaused = true;
@@ -308,7 +311,7 @@ void netBegin() {
   });
   ArduinoOTA.onError([](ota_error_t e) {
     netOtaActive = false; visionPaused = false;
-    Serial.printf("Wireless update failed (error %u)\n", (unsigned)e);
+    Serial.printf("Wireless upload failed (error %d). The old program keeps running\n", (int)e);
   });
   ArduinoOTA.begin();
 
@@ -339,4 +342,21 @@ bool netGetCommand(NetCommand &c) {
   return netCommands && xQueueReceive(netCommands, &c, 0) == pdTRUE;
 }
 
-void netUpdate() { ArduinoOTA.handle(); }
+// Home Wi-Fi not there? Look again once a minute for 10 s, but only while no phone is on Dimer's own
+// Wi-Fi: the XIAO has one radio, and searching makes that connection drop.
+void netRetryHome() {
+  static unsigned long lastMs = 0;
+  static bool trying = false;
+  if (!strlen(cfg.wifiName) || netOtaActive) return;
+  unsigned long now = millis();
+  if (WiFi.status() == WL_CONNECTED) { trying = false; lastMs = now; return; }
+  bool phone = WiFi.softAPgetStationNum() > 0;
+  if (trying && (phone || now - lastMs > 10000)) { WiFi.disconnect(); trying = false; lastMs = now; }
+  else if (!trying && !phone && now - lastMs > 60000) { WiFi.begin(cfg.wifiName, cfg.wifiPassword); trying = true; lastMs = now; }
+}
+
+void netUpdate() {
+  ArduinoOTA.handle();
+  static unsigned long checkMs = 0;
+  if (millis() - checkMs > 500) { checkMs = millis(); netRetryHome(); }
+}

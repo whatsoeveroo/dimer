@@ -11,6 +11,7 @@ void step(const char *name, int left, int right) {
   driveSmooth(left, right);
   unsigned long start = millis();
   while (millis() - start < 1500) {   // keep calling motorsUpdate() so the speed can climb
+    motorsCheck();     // switches the tracks off if the chip's pins are not what they should be
     motorsUpdate();
     delay(5);
   }

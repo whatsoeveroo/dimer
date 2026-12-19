@@ -50,6 +50,27 @@ VisionResult visionGet() {
   return r;
 }
 
+// The camera sits sideways in the head. visionTurn = how far the picture is turned clockwise to stand
+// upright: 0, 90, 180 or 270. The page turns the live picture, and visionToUpright() turns the directions
+// Dimer acts on (left/right of the ball and of movement). Kept after switching off.
+#include <Preferences.h>
+volatile int visionTurn = 90;
+void visionSetTurn(int deg) {
+  visionTurn = ((deg % 360) + 360) % 360;
+  Preferences p;
+  if (p.begin("dimercam", false)) { p.putInt("turn", visionTurn); p.end(); }
+}
+void visionLoadTurn() {
+  Preferences p;
+  if (p.begin("dimercam", true)) { visionTurn = p.getInt("turn", 90); p.end(); }
+}
+void visionToUpright(float &x, float &y) {
+  float a = x, b = y;
+  if (visionTurn == 90)       { x = -b; y = a; }     // the raw picture's top becomes the right side
+  else if (visionTurn == 180) { x = -a; y = -b; }
+  else if (visionTurn == 270) { x = b;  y = -a; }    // the raw top becomes the left side
+}
+
 void visionApplyOrientation() {
   sensor_t *s = esp_camera_sensor_get();
   if (!s) return;
@@ -154,6 +175,9 @@ void visionAnalyse(camera_fb_t *fb) {
     visionLearnBall = false;
   }
 
+  visionToUpright(r.motionX, r.motionY);
+  visionToUpright(r.ballX, r.ballY);
+
   static unsigned long lastFrameMs = 0;
   static float fpsAvg = 0;
   if (lastFrameMs) fpsAvg = fpsAvg * 0.9 + 0.1 * (1000.0 / max(1UL, r.frameMs - lastFrameMs));
@@ -212,6 +236,7 @@ bool visionBegin() {
   c.grab_mode = CAMERA_GRAB_LATEST;
   if (esp_camera_init(&c) != ESP_OK) return false;
   visionApplyOrientation();
+  visionLoadTurn();
   if (xTaskCreatePinnedToCore(visionTask, "vision", 8192, NULL, 1, NULL, 0) != pdPASS) {
     esp_camera_deinit();
     return false;

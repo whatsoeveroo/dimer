@@ -19,11 +19,15 @@
 // Your tuned numbers from lessons 2-7 go in the dimer_settings.h tab, or tune them from the phone.
 
 #include "dimer_config.h"
+#include "build_label.h"
+#include "esp_ota_ops.h"
+#include "mbedtls/base64.h"
 #include "store.h"
 #include "expander.h"
 #include "motors.h"
 #include "tilt.h"
 #include "face.h"
+static_assert(FACE_RES_PIN == -1, "the servo is still on D2 in this build: the screen must not use it");
 #include "sound.h"
 #include "mic.h"
 #include "vision.h"
@@ -47,8 +51,7 @@ int phase = 0;
 int turnDirection = 1;            // 1 = right, -1 = left
 int edgeCountL = 0, edgeCountR = 0;
 float energy = 80;                // 0-100: tired below 10, sleeps it off
-bool chaseOn = true, stayOn = true,   // stays put at start-up until "Stay put" is switched off on the page
-     micOk = false, soundOk = false, friendInvited = false;
+bool chaseOn = true, stayOn = true, micOk = false, soundOk = false, friendInvited = false;
 float remoteX = 0, remoteY = 0, lastBallX = 0;
 bool edgeL = false, edgeR = false;
 int lastLoud = 0;
@@ -191,7 +194,12 @@ void handleCommand(const NetCommand &c) {
     remoteY = constrain(c.b, -1, 1);
     remoteLastMs = millis();
     if ((remoteX != 0 || remoteY != 0) && state != BROKEN && !busySafety()) startRemote();
-  } else if (n == "tilt") { tiltTo(c.a, 60); manualTiltUntil = millis() + 15000; }
+  } else if (n == "driving") {                  // motor lock; after unlocking it still stays put
+    motorsSetLock(c.a == 0);
+    stayOn = true;
+    Serial.printf("Driving is %s\n", motorsLocked ? "LOCKED" : "ON");
+    if (state != BROKEN && !busySafety()) startIdle();
+  }
   else if (n == "say") { if (c.a >= 0 && (int)c.a < (int)SND_COUNT) say((Sound)(int)c.a); }
   else if (n == "mood") { if (c.a >= 0 && (int)c.a < (int)MOOD_COUNT) faceMood((Mood)(int)c.a); }
   else if (n == "hello") { if (awake()) startNotice(SND_HELLO); }
@@ -200,7 +208,8 @@ void handleCommand(const NetCommand &c) {
   else if (n == "wake") { if (state == SLEEP) wakeUp(); }
   else if (n == "chase") { chaseOn = c.a != 0; }
   else if (n == "stay") { stayOn = c.a != 0; if (stayOn && state != BROKEN && !busySafety()) startIdle(); }
-  else if (n == "stop") { stopMotors(); stayOn = true; if (state != BROKEN) startIdle(); }   // stays put until "stay" is switched off
+  else if (n == "stop") { motorsSleep(); remoteX = remoteY = 0; stayOn = true; if (state != BROKEN) startIdle(); }   // stays put until "stay" is switched off
+  else if (n == "camturn") { visionSetTurn(visionTurn + 90); }
   else if (n == "learnball") { visionLearnedHue = -1; visionLearnBall = true; }
   else if (n == "save") { storeSave(); say(SND_BEEP); faceShowText("Settings saved", "", 1500); }
   else if (n == "reset") { motorsSleep(); storeReset(); delay(200); ESP.restart(); }
@@ -211,7 +220,7 @@ void handleCommand(const NetCommand &c) {
     if (n == "testL") driveSmooth(sp, 0); else driveSmooth(0, sp);
     faceMood(MOOD_FOCUSED);
     goTo(TEST, 1200);
-  } else if (n == "tiltzero") { tiltTo(0, 40); manualTiltUntil = millis() + 15000; }
+  }
   else if (n == "setting") {
     int i = (int)c.a;
     if (i < 0 || i >= NET_SETTING_COUNT) return;
@@ -225,21 +234,65 @@ void handleCommand(const NetCommand &c) {
     if (!strcmp(k, "faceRotation")) { tft.setRotation(cfg.faceRotation); faceSendAll = true; }
     if (!strncmp(k, "eye", 3)) faceSetColor(cfg.eyeR, cfg.eyeG, cfg.eyeB);
     if (!strncmp(k, "cam", 3)) visionApplyOrientation();
-    if (!strncmp(k, "tilt", 4)) { tiltTo(0, 40); manualTiltUntil = millis() + 15000; }
   }
 }
 
+// Type j in the serial monitor: sends one camera picture as text (temp copy only, for checking
+// the camera over USB). Only while the motors are locked, because it holds up the loop.
+void serialSnapshot() {
+  if (!stayOn || motorsMoving() || !visionOk) { Serial.println("No picture: camera off, or Stay put is off"); return; }
+  unsigned long askedMs = millis();
+  visionStreamClients++;
+  while ((long)(visionJpegMs - askedMs) <= 0 && millis() - askedMs < 2000) delay(20);   // wait for a fresh one
+  bool fresh = (long)(visionJpegMs - askedMs) > 0;
+  unsigned char *b64 = NULL;
+  size_t n = 0;
+  xSemaphoreTake(visionJpegMutex, portMAX_DELAY);
+  if (fresh && visionJpeg && visionJpegLen) {
+    size_t cap = ((visionJpegLen + 2) / 3) * 4 + 1;
+    b64 = (unsigned char *)ps_malloc(cap);
+    if (b64 && mbedtls_base64_encode(b64, cap, &n, visionJpeg, visionJpegLen) != 0) n = 0;
+  }
+  xSemaphoreGive(visionJpegMutex);
+  visionStreamClients--;
+  if (!n) Serial.println("No picture: the camera sent nothing");
+  else {
+    Serial.println("JPEG_BEGIN");
+    for (size_t i = 0; i < n; i += 76) { Serial.write(b64 + i, min((size_t)76, n - i)); Serial.println(); delay(1); }
+    Serial.println("JPEG_END");
+  }
+  free(b64);
+}
+
+
 // ---------- setup ----------
 
+const char *resetReasonName() {           // why Dimer last started; "brownout" = the power dipped
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "power on";
+    case ESP_RST_BROWNOUT: return "brownout";
+    case ESP_RST_PANIC: return "crash";
+    case ESP_RST_TASK_WDT: case ESP_RST_INT_WDT: case ESP_RST_WDT: return "program hung";
+    case ESP_RST_SW: return "restart command or update";
+    case ESP_RST_USB: return "usb";
+    default: return "other";
+  }
+}
+bool loopWatched = false;
+
 void setup() {
+  // First of all, before anything slow: every output of the expander off, motor driver asleep. After a
+  // restart in the middle of a drive, the chip would otherwise keep the old direction.
+  bool expOk = expanderBegin() && expAllOff();
+  tiltBegin();                  // first of all: keep the servo wire quiet
   Serial.begin(115200);
   randomSeed(esp_random());
   storeLoad();                  // settings saved from the phone, if any
   netCheckLoadedSettings();     // ...and none of them out of range
   // The expander first: if only the XIAO restarted, its pins may still say "drive". This sets
   // them all low (motor driver asleep) before anything slow happens.
-  bool expOk = expanderBegin();
-  netOnOtaStart = []() { motorsSleep(); };   // a wireless upload stops the tracks straight away
+  if (!expOk) expOk = expanderBegin() && expAllOff();   // a second try
+  netOnOtaStart = []() { motorsSleep(); if (loopWatched) { disableLoopWDT(); loopWatched = false; } };   // a wireless upload stops the tracks straight away
 
   faceBegin();
   faceShowText("Dimer waking up...", "", 20000);
@@ -247,9 +300,9 @@ void setup() {
   micMuteCheck = []() { return soundRecentlyPlayed(); };   // never hear Dimer's own voice as a clap
   micOk = micBegin();           // microphone first: it needs I2S unit 0
   soundOk = soundBegin();
-  tiltBegin();
   if (expOk) expOk = motorsBegin();
-  if (!visionBegin()) Serial.println("Camera off: check Tools > PSRAM > OPI PSRAM and the camera board.");
+  bool camOk = visionBegin();
+  if (!camOk) Serial.println("Camera off: check Tools > PSRAM > OPI PSRAM and the camera board.");
   netBegin();
   friendsBegin();
 
@@ -257,6 +310,18 @@ void setup() {
   snprintf(line2, sizeof(line2), "http://%s", netIp().c_str());
   faceShowText(netApName, line2, 6000);
   Serial.printf("Wi-Fi: %s (password %s), page: %s\n", netApName, AP_PASSWORD, line2);
+
+  Serial.printf("Build: %s (%s %s), running from %s\n", BUILD_LABEL, __DATE__, __TIME__,
+                esp_ota_get_running_partition()->label);
+  Serial.printf("Expander %s, sound %s, microphone %s, camera %s, face started\n", expOk ? "OK" : "NOT FOUND",
+                soundOk ? "OK" : "FAILED", micOk ? "OK" : "FAILED", camOk ? "OK" : "OFF");
+  if (!strlen(cfg.wifiName)) Serial.println("Home Wi-Fi: not set");
+  else if (WiFi.status() == WL_CONNECTED) Serial.printf("Home Wi-Fi: connected, %s\n", WiFi.localIP().toString().c_str());
+  else Serial.println("Home Wi-Fi: set, but not connected yet");
+  Serial.printf("Wireless upload ready as %s.local\n", netHostname);
+  Serial.println("Still head: the servo stays plugged in, but its signal is held off");
+  Serial.printf("Last start because of: %s\n", resetReasonName());
+  Serial.println("Stay put is ON: Dimer does not drive by itself until it is switched off on the page");
 
   if (!expOk) {                 // without the expander we cannot see edges, so never drive
     Serial.println("Expander not found. Dimer will not drive. Check the HEAD wires and the switch.");
@@ -276,12 +341,19 @@ void setup() {
 void loop() {
   unsigned long now = millis();
   netUpdate();
+  if (!netOtaActive && !loopWatched) { enableLoopWDT(); loopWatched = true; }   // program hangs for 5 s: restart, tracks off
+  if (state != BROKEN && !motorsCheck() && state != STUCK) startStuck();
   if (netOtaActive) {                               // a wireless upload is running: hold still
     stopMotors();
     faceShowText("Updating...", "do not switch off", 2000);
     faceUpdate();
     delay(20);
     return;
+  }
+
+  if (Serial.available()) {                         // USB key j = one camera picture
+    int key = Serial.read();
+    if (key == 'j') serialSnapshot();
   }
 
   NetCommand cmdIn;
@@ -292,7 +364,7 @@ void loop() {
     vis.ballSeen = false;
     vis.motion = 0;
   }
-  if (motorsMoving() || tiltMoving()) stillSinceMs = now;
+  if (motorsMoving()) stillSinceMs = now;
   bool visionSteady = vis.frameMs > stillSinceMs + 300;   // picture taken while Dimer was still
 
   // 1) Safety: edge sensors (two readings in a row; losing the chip counts at once).
@@ -475,7 +547,7 @@ void loop() {
         phase = step;
         phaseEndMs = 1;
         if (step < 16) {
-          if (stayOn) stopMotors();   // staying put: dance with the face only
+          if (stayOn) stopMotors();                   // two claps while staying put: dance with the face only
           else driveSmooth(moves[step][0] * cfg.turnSpeed / 100, moves[step][1] * cfg.turnSpeed / 100);
           tiltTo(moves[step][2], 150);
           faceMood(step % 4 < 2 ? MOOD_HAPPY : MOOD_LOVE);
@@ -570,7 +642,6 @@ void loop() {
   // 8) Tracks, face, head.
   motorsUpdate();
   faceUpdate();
-  tiltUpdate();
 
   // 9) Tell the phone page what is going on (5 times a second).
   if (now - lastStatusMs > 200) {
@@ -578,13 +649,13 @@ void loop() {
     char j[700];
     snprintf(j, sizeof(j),
       "{\"state\":\"%s\",\"mood\":\"%s\",\"energy\":%d,\"edgeL\":%d,\"edgeR\":%d,\"loud\":%d,"
-      "\"light\":%d,\"motion\":%.3f,\"ball\":%d,\"ballX\":%.2f,\"ballSize\":%.3f,\"tilt\":%d,"
+      "\"light\":%d,\"motion\":%.3f,\"ball\":%d,\"ballX\":%.2f,\"ballSize\":%.3f,"
       "\"motL\":%d,\"motR\":%d,\"friend\":\"%s\",\"friendRssi\":%d,\"cam\":%d,\"fps\":%d,"
-      "\"chase\":%d,\"stay\":%d,\"up\":%lu,\"heap\":%u,\"ip\":\"%s\"}",
+      "\"chase\":%d,\"stay\":%d,\"driving\":%d,\"build\":\"%s\",\"part\":\"%s\",\"up\":%lu,\"heap\":%u,\"reset\":\"%s\",\"faults\":%d,\"camturn\":%d,\"rssi\":%d,\"channel\":%d,\"ip\":\"%s\"}",
       stateNames[state], moodNames[faceMoodNow], (int)energy, edgeL, edgeR, lastLoud,
-      vis.brightness, vis.motion, vis.ballSeen, vis.ballX, vis.ballSize, (int)tiltNowDeg,
+      vis.brightness, vis.motion, vis.ballSeen, vis.ballX, vis.ballSize,
       motorSpeedNow[0], motorSpeedNow[1], friendNearby() ? friendName : "", (int)friendRssi, visionOk, vis.fps,
-      chaseOn, stayOn, now / 1000, (unsigned)ESP.getFreeHeap(), netIp().c_str());
+      chaseOn, stayOn, !motorsLocked, BUILD_LABEL, esp_ota_get_running_partition()->label, now / 1000, (unsigned)ESP.getFreeHeap(), resetReasonName(), motorFaults, visionTurn, WiFi.status() == WL_CONNECTED ? (int)WiFi.RSSI() : 0, (int)WiFi.channel(), netIp().c_str());
     netSetStatus(j);
   }
   delay(5);

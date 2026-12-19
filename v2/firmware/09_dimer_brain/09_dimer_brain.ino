@@ -265,6 +265,7 @@ void loop() {
     bool backingAway = state == EDGE_BACK && motorTarget[0] <= 0 && motorTarget[1] <= 0;
     if (!backingAway && (motorsMoving() || motorTarget[0] != 0 || motorTarget[1] != 0)) stopMotors();
   }
+  motorsCheck();     // switches the tracks off if the chip's pins are not what they should be
   motorsUpdate();
   faceUpdate();
   tiltUpdate();
