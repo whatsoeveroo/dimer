@@ -31,6 +31,9 @@
 #define TURN_SPEED        150
 
 // ---------- Head tilt (lesson 5) ----------
+// 1 = the head servo is used. 0 = it is never powered and the head stays still at rest
+// (set to 0 after the servo buzzed at every angle inside the closed head).
+#define TILT_ENABLED      0
 // Servo pulse (in microseconds) for the resting position: the head tilted 25 degrees up.
 // The head never goes lower than this (see TILT_SAFE_REST_US in dimer_v2_pins.h).
 #define TILT_ZERO_US      1225

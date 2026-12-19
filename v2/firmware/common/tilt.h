@@ -12,6 +12,7 @@ unsigned long tiltStillSinceMs = 0;   // when the head last stopped moving
 bool tiltLimp = false;                 // true = no pulses, the servo is relaxed and quiet
 
 void tiltWriteMicros(int us) {           // raw pulse length; 20 ms between pulses
+  if (!TILT_ENABLED) return;             // servo switched off in dimer_settings.h: never send a pulse
   // Never below the resting position, whatever a setting or test asks for.
   us = constrain(us, min(TILT_SAFE_UP_US, TILT_SAFE_REST_US), max(TILT_SAFE_UP_US, TILT_SAFE_REST_US));
   ledcWrite(PIN_SERVO_TILT, (uint32_t)(us * 16383.0 / 20000.0));
@@ -20,6 +21,7 @@ void tiltWriteMicros(int us) {           // raw pulse length; 20 ms between puls
 
 // Stop the pulses: the servo goes limp and the head stays where it is (no holding buzz, no heat).
 void tiltRelax() {
+  if (!TILT_ENABLED) return;
   ledcWrite(PIN_SERVO_TILT, 0);
   tiltLimp = true;
 }
@@ -30,6 +32,11 @@ void tiltWriteDeg(float deg) {
 }
 
 void tiltBegin() {
+  if (!TILT_ENABLED) {                   // keep the signal wire quiet so the servo stays limp
+    pinMode(PIN_SERVO_TILT, OUTPUT);
+    digitalWrite(PIN_SERVO_TILT, LOW);
+    return;
+  }
   ledcAttach(PIN_SERVO_TILT, 50, 14);    // 50 pulses a second, 14-bit detail
   tiltNowDeg = tiltTargetDeg = 0;
   tiltWriteDeg(0);

@@ -44,6 +44,9 @@
 #ifndef TURN_SPEED
 #define TURN_SPEED 150
 #endif
+#ifndef TILT_ENABLED
+#define TILT_ENABLED 1
+#endif
 #ifndef TILT_ZERO_US
 #define TILT_ZERO_US 1225
 #endif
