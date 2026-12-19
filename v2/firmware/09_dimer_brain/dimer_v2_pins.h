@@ -28,12 +28,13 @@
 // TILT_MAX_DEG = looking further up. Do not drive past the stops.
 #define PIN_SERVO_TILT D2
 #define TILT_MIN_DEG   0
-#define TILT_MAX_DEG   2 
+#define TILT_MAX_DEG   1 
 // Hard pulse limits, checked on every pulse whatever the settings say. With the servo as fitted,
 // a LONGER pulse moves the head DOWN, so no pulse may be longer than the resting one (1225 us).
 #define TILT_SAFE_REST_US  1225   // lowest head position allowed (the resting position)
-#define TILT_SAFE_UP_US    1203   // highest head position allowed (2 deg above rest; 3 deg buzzes in the housing)
+#define TILT_SAFE_UP_US    1214   // highest head position allowed (1 deg above rest; a small, gentle nod)
 #define TILT_MAX_SPEED_DPS   20   // fastest head move, degrees per second (slow and gentle)
+#define TILT_RELAX_MS       500   // after a move, hold this long, then stop the pulses so the servo rests quietly
 
 // I2C bus: PCA9534 expander (address 0x20). Registers: 0x00 input, 0x01 output, 0x02 polarity, 0x03 config (1 = input)
 #define PIN_I2C_SDA    D4

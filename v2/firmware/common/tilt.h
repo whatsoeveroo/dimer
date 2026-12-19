@@ -8,11 +8,20 @@ float tiltNowDeg = 0;
 float tiltTargetDeg = 0;
 float tiltSpeedDegPerSec = 60;
 unsigned long tiltLastMs = 0;
+unsigned long tiltStillSinceMs = 0;   // when the head last stopped moving
+bool tiltLimp = false;                 // true = no pulses, the servo is relaxed and quiet
 
 void tiltWriteMicros(int us) {           // raw pulse length; 20 ms between pulses
   // Never below the resting position, whatever a setting or test asks for.
   us = constrain(us, min(TILT_SAFE_UP_US, TILT_SAFE_REST_US), max(TILT_SAFE_UP_US, TILT_SAFE_REST_US));
   ledcWrite(PIN_SERVO_TILT, (uint32_t)(us * 16383.0 / 20000.0));
+  tiltLimp = false;
+}
+
+// Stop the pulses: the servo goes limp and the head stays where it is (no holding buzz, no heat).
+void tiltRelax() {
+  ledcWrite(PIN_SERVO_TILT, 0);
+  tiltLimp = true;
 }
 
 void tiltWriteDeg(float deg) {
@@ -24,7 +33,7 @@ void tiltBegin() {
   ledcAttach(PIN_SERVO_TILT, 50, 14);    // 50 pulses a second, 14-bit detail
   tiltNowDeg = tiltTargetDeg = 0;
   tiltWriteDeg(0);
-  tiltLastMs = millis();
+  tiltLastMs = tiltStillSinceMs = millis();
 }
 
 void tiltTo(float deg, float degPerSec = 60) {
@@ -46,5 +55,11 @@ void tiltUpdate() {
   tiltLastMs = now;
   if (tiltNowDeg < tiltTargetDeg) tiltNowDeg = min(tiltNowDeg + step, tiltTargetDeg);
   else if (tiltNowDeg > tiltTargetDeg) tiltNowDeg = max(tiltNowDeg - step, tiltTargetDeg);
-  tiltWriteDeg(tiltNowDeg);
+  if (tiltMoving()) {
+    tiltWriteDeg(tiltNowDeg);
+    tiltStillSinceMs = now;
+  } else if (!tiltLimp) {
+    if (now - tiltStillSinceMs < TILT_RELAX_MS) tiltWriteDeg(tiltNowDeg);   // settle, then let go
+    else tiltRelax();
+  }
 }
