@@ -117,20 +117,41 @@ void soundTask(void *) {
 bool soundBegin() {
   speaker.setPins(PIN_I2S_BCLK, PIN_I2S_WS, PIN_I2S_DOUT);
   if (!speaker.begin(I2S_MODE_STD, SOUND_RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO)) return false;
-  soundQueue = xQueueCreate(4, sizeof(int));
+  soundQueue = xQueueCreate(1, sizeof(int));
   if (!soundQueue) return false;
   if (xTaskCreatePinnedToCore(soundTask, "sound", 4096, NULL, 2, NULL, 0) != pdPASS) return false;
   return true;
 }
 
-void say(Sound s) {
+// asked = true: somebody tapped it on the phone page. Dimer's own sounds have limits, so nothing can make
+// it scream: at most one a second, and after 8 sounds in 30 s it stays quiet for a minute.
+void say(Sound s, bool asked = false) {
   if (soundQueue == NULL) return;   // the speaker did not start: stay quiet instead of crashing
+  static unsigned long recent[8] = {0}, lastMs = 0, quietUntil = 0;
+  static int at = 0;
+  unsigned long now = millis();
+  if (!asked) {
+    if ((long)(quietUntil - now) > 0) return;
+    if (lastMs != 0 && now - lastMs < 1000) return;
+    if (recent[at] != 0 && now - recent[at] < 30000) {
+      quietUntil = now + 60000;
+      memset(recent, 0, sizeof(recent));
+      Serial.println("Too many sounds: quiet for a minute");
+      return;
+    }
+    recent[at] = now;
+    at = (at + 1) % 8;
+    lastMs = now;
+  }
   int v = s;
   // Count as "playing" from this moment, so the microphone ignores it from the very start.
-  if (xQueueSend(soundQueue, &v, 0) == pdTRUE) soundPlaying = true;   // queue full: sound skipped
+  soundPlaying = true;
+  xQueueOverwrite(soundQueue, &v);  // only the newest sound waits: they never pile up
 }
 
+void soundHush() { if (soundQueue) xQueueReset(soundQueue); }   // forget sounds still waiting
+
 // True while a sound plays and for a short moment after (so the microphone ignores Dimer's own voice).
-bool soundRecentlyPlayed(unsigned long ms = 300) {
+bool soundRecentlyPlayed(unsigned long ms = 1500) {
   return soundPlaying || millis() - soundLastEndMs < ms;
 }

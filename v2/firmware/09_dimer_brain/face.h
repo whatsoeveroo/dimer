@@ -66,7 +66,15 @@ const EyeShape MOOD_SHAPES[MOOD_COUNT][2] = {
 #ifndef FACE_RES_PIN
 #define FACE_RES_PIN -1
 #endif
-Adafruit_ST7735 tft(&SPI, -1, PIN_LCD_DC, FACE_RES_PIN);
+// The library's own start-up commands normally go out at 32 MHz, too fast for jumper wires: false clock
+// pulses can knock the screen out of step. This version uses our slow speed from the first command.
+class FaceScreen : public Adafruit_ST7735 {
+ public:
+  using Adafruit_ST7735::Adafruit_ST7735;
+ protected:
+  void begin(uint32_t = 0) override { Adafruit_ST77xx::begin(FACE_SPI_HZ); }
+};
+FaceScreen tft(&SPI, -1, PIN_LCD_DC, FACE_RES_PIN);
 GFXcanvas16 faceCanvas(160, 80);
 
 Mood faceMoodNow = MOOD_NORMAL;
@@ -136,9 +144,7 @@ void faceClearWholeMemory() {
 void faceBegin() {
   SPI.begin(PIN_LCD_SCK, -1, PIN_LCD_MOSI, -1);   // only clock and data out; D9 is used for DC
   // The library sends the software reset (0x01) and waits, because RES is not wired to a pin.
-  // The library always sends its start-up commands at 32 MHz, which is too fast for jumper
-  // wires: the screen hears some of them wrong (wrong colours, slanted picture, or nothing).
-  // So we let the library set itself up, slow the wires down, and send the commands again.
+  // The library sends its start-up commands first (slowly, see FaceScreen), then we send ours.
   tft.initR(cfg.faceIpsPlugin ? INITR_MINI160x80_PLUGIN : INITR_MINI160x80);
   tft.setSPISpeed(FACE_SPI_HZ);
   faceSendStartCommands();
@@ -147,6 +153,23 @@ void faceBegin() {
   faceClearWholeMemory();
   faceSetColor(cfg.eyeR, cfg.eyeG, cfg.eyeB);
   faceNextBlinkMs = millis() + 2000;
+}
+
+// Fix a frozen screen without switching it off. The screen's CS wire is tied to GND, so if one false
+// clock pulse gets in (for example from a power dip), the screen reads every later byte shifted by a
+// bit and ignores it all. Each call sends one extra clock pulse and starts the screen again. After at
+// most 7 calls the bits line up again (one more would spoil it). Takes about a second, so the tracks must be stopped.
+void faceShiftAndRestart() {
+  SPI.beginTransaction(SPISettings(FACE_SPI_HZ, MSBFIRST, SPI_MODE0));
+  digitalWrite(PIN_LCD_DC, LOW);
+  SPI.transferBits(0, NULL, 1);
+  SPI.endTransaction();
+  faceSendStartCommands();
+  tft.sendCommand(cfg.faceInvert ? ST77XX_INVON : ST77XX_INVOFF);
+  tft.setRotation(cfg.faceRotation);
+  faceClearWholeMemory();
+  faceTextUntilMs = millis();       // show the eyes, not an old text
+  faceSendAll = true;
 }
 
 void faceMood(Mood m) { if (m >= 0 && m < MOOD_COUNT) faceMoodNow = m; }

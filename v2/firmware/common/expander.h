@@ -39,13 +39,16 @@ bool expanderBegin() {
 }
 
 // Sets one output pin. Returns false (and changes nothing we remember) if the chip did not answer.
-bool expSetPin(uint8_t pin, bool high) {
-  uint8_t bits = high ? (expOutputBits | (1 << pin)) : (expOutputBits & ~(1 << pin));
+bool expWriteBits(uint8_t bits) {
   if (bits == expOutputBits) return true;
   // Write, then read back: an answer can get lost, or a bit garbled, without the chip noticing.
   if (!expWriteReg(EXP_REG_OUTPUT, bits) || expReadReg(EXP_REG_OUTPUT) != bits) { expUnsure = true; return false; }
   expOutputBits = bits;
   return true;
+}
+
+bool expSetPin(uint8_t pin, bool high) {
+  return expWriteBits(high ? (expOutputBits | (1 << pin)) : (expOutputBits & ~(1 << pin)));
 }
 
 // All outputs low in one go: motor driver asleep and both directions forward. Retries a few times.
@@ -76,6 +79,11 @@ bool expGetPin(uint8_t pin) { return expOutputBits & (1 << pin); }
 bool edgesRead(bool &left, bool &right) {
   int v = expReadReg(EXP_REG_INPUT);
   if (v < 0) { left = right = true; return false; }
+  // The same answer shows the real levels of the direction and sleep pins. Wrong 3 times in a row:
+  // motorsCheck() then switches the tracks off.
+  static int wrong = 0;
+  wrong = ((v ^ expOutputBits) & (uint8_t)~EXP_CONFIG_BITS) ? wrong + 1 : 0;
+  if (wrong >= 3) { expUnsure = true; wrong = 0; }
   left = v & (1 << EXP_EDGE_FL);
   right = v & (1 << EXP_EDGE_FR);
   return true;

@@ -25,9 +25,11 @@
 struct NetCommand {
   char name[12];      // e.g. "drive", "say", "dance"
   float a, b;         // numbers that go with it
-};
+ unsigned long atMs; };
 
 QueueHandle_t netCommands = NULL;
+volatile bool netStopAsked = false;      // STOP has its own flag: it can never get lost in a full queue
+bool netUseHome = true;                  // false: home Wi-Fi missing or too weak at start-up
 httpd_handle_t netServer = NULL, netStreamServer = NULL;
 char netHostname[24] = "dimer";
 char netApName[24] = "Dimer";
@@ -98,11 +100,12 @@ esp_err_t netCmd(httpd_req_t *req) {
   NetCommand c = {};
   char v[16];
   if (!netQuery(req, "c", c.name, sizeof(c.name))) return netSendJson(req, "{\"ok\":false}");
+  if (!strcmp(c.name, "stop")) { netStopAsked = true; return netSendJson(req, "{\"ok\":true}"); }
   if (!strcmp(c.name, "setting")) return netSendJson(req, "{\"ok\":false}");   // internal only
   if (netQuery(req, "a", v, sizeof(v))) c.a = atof(v);
   if (netQuery(req, "b", v, sizeof(v))) c.b = atof(v);
   if (!isfinite(c.a) || !isfinite(c.b)) return netSendJson(req, "{\"ok\":false}");
-  bool ok = xQueueSend(netCommands, &c, 0) == pdTRUE;
+  bool ok = (c.atMs = millis(), xQueueSend(netCommands, &c, 0)) == pdTRUE;
   return netSendJson(req, ok ? "{\"ok\":true}" : "{\"ok\":false}");
 }
 
@@ -185,7 +188,7 @@ esp_err_t netConfigGet(httpd_req_t *req) {
 
 // /api/set?k=tiltZeroUs&v=1480   (changes it now; /api/cmd?c=save keeps it after switching off)
 esp_err_t netConfigSet(httpd_req_t *req) {
-  char k[20], v[70];
+  char k[20], v[200];   // v: a password with special signs gets up to 3 times longer in the address
   if (!netQuery(req, "k", k, sizeof(k)) || !netQuery(req, "v", v, sizeof(v))) return netSendJson(req, "{\"ok\":false}");
   netUrlDecode(v);
   for (int i = 0; i < NET_SETTING_COUNT; i++) {
@@ -205,7 +208,7 @@ esp_err_t netConfigSet(httpd_req_t *req) {
     strlcpy(c.name, "setting", sizeof(c.name));
     c.a = i;
     c.b = value;
-    bool ok = xQueueSend(netCommands, &c, 0) == pdTRUE;
+    bool ok = (c.atMs = millis(), xQueueSend(netCommands, &c, 0)) == pdTRUE;
     return netSendJson(req, ok ? "{\"ok\":true}" : "{\"ok\":false}");
   }
   return netSendJson(req, "{\"ok\":false}");
@@ -286,12 +289,23 @@ void netBegin() {
   snprintf(netApName, sizeof(netApName), "%s-%02X%02X", cfg.name, mac[4], mac[5]);
   snprintf(netHostname, sizeof(netHostname), "dimer-%02x%02x", mac[4], mac[5]);
 
+  // Is the home Wi-Fi strong enough? Looking first, before Dimer's own Wi-Fi starts, keeps the phone's
+  // connection steady: joining a weak network would make both of them drop again and again.
+  netUseHome = false;
+  if (strlen(cfg.wifiName) > 0) {
+    WiFi.mode(WIFI_STA);
+    int found = WiFi.scanNetworks(), best = -127;
+    for (int i = 0; i < found; i++) if (WiFi.SSID(i) == cfg.wifiName) best = max(best, (int)WiFi.RSSI(i));
+    WiFi.scanDelete();
+    netUseHome = best > -76;
+    Serial.printf("Home Wi-Fi signal: %d%s\n", best, netUseHome ? "" : " (missing or too weak: not used until the next start)");
+  }
   WiFi.mode(WIFI_AP_STA);
   WiFi.setHostname(netHostname);
   WiFi.setSleep(false);                   // quicker replies for the joystick
   WiFi.softAP(netApName, AP_PASSWORD, 1);
   WiFi.setAutoReconnect(false);           // netUpdate() retries, but never while a phone uses Dimer's own Wi-Fi
-  if (strlen(cfg.wifiName) > 0) {
+  if (netUseHome) {
     WiFi.begin(cfg.wifiName, cfg.wifiPassword);
     unsigned long start = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - start < 8000) delay(100);
@@ -347,9 +361,22 @@ bool netGetCommand(NetCommand &c) {
 void netRetryHome() {
   static unsigned long lastMs = 0;
   static bool trying = false;
-  if (!strlen(cfg.wifiName) || netOtaActive) return;
+  if (!netUseHome || !strlen(cfg.wifiName) || netOtaActive) return;
   unsigned long now = millis();
-  if (WiFi.status() == WL_CONNECTED) { trying = false; lastMs = now; return; }
+  static bool gaveUp = false;
+  static int weak = 0;
+  if (gaveUp) return;
+  if (WiFi.status() == WL_CONNECTED) {
+    // A very weak home Wi-Fi keeps dropping, and drags Dimer's own Wi-Fi along (one radio, one channel).
+    // After 10 s of that, leave it alone until the next start.
+    weak = WiFi.RSSI() < -80 ? weak + 1 : 0;
+    if (weak >= 20) {
+      gaveUp = true;
+      WiFi.disconnect();
+      Serial.println("Home Wi-Fi too weak: using only Dimer's own Wi-Fi until the next start");
+    }
+    trying = false; lastMs = now; return;
+  }
   bool phone = WiFi.softAPgetStationNum() > 0;
   if (trying && (phone || now - lastMs > 10000)) { WiFi.disconnect(); trying = false; lastMs = now; }
   else if (!trying && !phone && now - lastMs > 60000) { WiFi.begin(cfg.wifiName, cfg.wifiPassword); trying = true; lastMs = now; }

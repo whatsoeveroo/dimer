@@ -62,8 +62,8 @@ details summary{list-style:none;padding:13px 16px;cursor:pointer;color:var(--blu
 
 <section><h2>Do something</h2><div class="group pad"><div class="grid">
 <button class="tint" data-c="hello">Say hello</button><button class="tint" data-c="dance">Dance</button><button class="tint" data-c="sleep">Sleep</button>
-<button class="tint" data-c="wake">Wake up</button><button class="tint" data-c="learnball">Learn ball</button></div>
-<p class="note" style="margin:10px 0 0">Learn ball: hold the ball in the middle of the picture, then tap.</p></div></section>
+<button class="tint" data-c="wake">Wake up</button><button class="tint" data-c="learnball">Learn ball</button><button class="tint" data-c="fixscreen">Fix screen</button></div>
+<p class="note" style="margin:10px 0 0">Learn ball: hold the ball in the middle of the picture, then tap. Fix screen: if the eyes are frozen, tap it and wait 2 seconds. Tap again only if they are still frozen (up to 7 times).</p></div></section>
 
 <section><h2>Moods</h2><div class="group"><div class="scroll" id="moods"></div></div></section>
 <section><h2>Sounds</h2><div class="group"><div class="scroll" id="sounds"></div></div></section>
@@ -81,7 +81,9 @@ details summary{list-style:none;padding:13px 16px;cursor:pointer;color:var(--blu
 </main>
 <script>
 const $=s=>document.querySelector(s);
-const cmd=(c,a=0,b=0)=>fetch(`/api/cmd?c=${c}&a=${a}&b=${b}`).catch(()=>{});
+// Give up on a lost request, so one lost reply never freezes the page.
+const get=(u,ms)=>{const a=new AbortController(),t=setTimeout(()=>a.abort(),ms);return fetch(u,{signal:a.signal,cache:'no-store'}).then(r=>r.text()).finally(()=>clearTimeout(t))};
+const cmd=(c,a=0,b=0,ms=4000)=>get(`/api/cmd?c=${c}&a=${a}&b=${b}`,ms).catch(()=>{});
 const MOODS=["normal","happy","surprised","scared","sleepy","dizzy","love","focused","asleep","angry","sad","skeptic","squint","glee","worried","annoyed"];
 const SOUNDS=["beep","hello","happy","question","scared","sleepy","whee","love","dance","friend","found"];
 const cap=t=>t[0].toUpperCase()+t.slice(1);
@@ -98,11 +100,15 @@ const pad=$('#pad'),knob=$('#knob');let jx=0,jy=0,active=false,timer=null;
 function setKnob(x,y){knob.style.left=(50+x*36)+'%';knob.style.top=(50+y*36)+'%'}
 function move(e){const r=pad.getBoundingClientRect();let x=(e.clientX-r.left)/r.width*2-1,y=(e.clientY-r.top)/r.height*2-1;
   const d=Math.hypot(x,y);if(d>1){x/=d;y/=d}jx=x;jy=y;setKnob(x,y)}
-pad.onpointerdown=e=>{active=true;pad.setPointerCapture(e.pointerId);move(e);
-  timer=setInterval(()=>cmd('drive',jx.toFixed(2),(-jy).toFixed(2)),100)};
+// One drive message at a time, so old ones never pile up on a slow link.
+let driving=false;async function sendDrive(){if(driving)return;driving=true;await cmd('drive',jx.toFixed(2),(-jy).toFixed(2),500);driving=false}
+pad.onpointerdown=async e=>{active=true;pad.setPointerCapture(e.pointerId);move(e);
+  driving=true;await cmd('drive',0,0,1000);driving=false;if(!active)return;   // a fresh start after STOP
+  clearInterval(timer);timer=setInterval(sendDrive,100)};
 pad.onpointermove=e=>{if(active)move(e)};
-const end=()=>{if(!active)return;active=false;clearInterval(timer);jx=jy=0;setKnob(0,0);cmd('drive',0,0)};
-pad.onpointerup=end;pad.onpointercancel=end;
+const end=()=>{if(!active)return;active=false;clearInterval(timer);jx=jy=0;setKnob(0,0);cmd('drive',0,0);setTimeout(()=>{if(!active)cmd('drive',0,0)},300)};
+pad.onpointerup=end;pad.onpointercancel=end;$('#stopbig').addEventListener('pointerdown',()=>{end();cmd('stop')});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)end()});
 // settings
 const HIDE=['tiltZeroUs','tiltDirection','tiltUsPerDeg'];
 const HELP={name:['Name','shown on the page and to the other Dimer'],faceRotation:['Face rotation','1 or 3; swap if upside down'],
@@ -119,7 +125,7 @@ fetch('/api/config').then(r=>r.json()).then(c=>{$('#name').textContent=c.name;
     i.onchange=()=>fetch(`/api/set?k=${k}&v=${encodeURIComponent(i.value)}`);$('#settings').append(l,i)}});
 // live status
 function stat(label,val,frac){return `<div class="stat"><b>${label}</b>${val}${frac!=null?`<div class="bar"><i style="width:${Math.round(Math.max(0,Math.min(1,frac))*100)}%"></i></div>`:''}</div>`}
-async function poll(){try{const s=await (await fetch('/api/status')).json();
+async function poll(){try{const s=JSON.parse(await get('/api/status',3000));
   $('#state').textContent=s.state;$('#mood').textContent=s.mood;
   if(s.camturn!==undefined){$('#cambox').classList.toggle('side',s.camturn%180!==0);cam.style.transform=`translate(-50%,-50%) rotate(${s.camturn}deg)`}
   if(!s.driving)$('#camnote').textContent='Tracks are switched off after a fault. Restart Dimer to drive again.';

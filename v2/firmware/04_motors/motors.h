@@ -60,7 +60,7 @@ bool motorSet(int side, int speed) {
     return true;
   }
   if (motorsAsleep) {                                    // wake the driver (PWM and DIR are both 0 now)
-    if (!expSetPin(EXP_MOT_SLEEP, true)) return false;
+    if (!expSetPin(EXP_MOT_SLEEP, true)) { expAllOff(); return false; }
     motorsAsleep = false;
   }
   if (wantReverse != dirNow) {
@@ -72,7 +72,17 @@ bool motorSet(int side, int speed) {
       motorSpeedNow[side] = 0;
       return true;
     }
-    if (!expSetPin(dirPin, wantReverse)) {               // chip did not answer: stay stopped
+    // New direction with the motor driver asleep, then the matching "stand still" signal, then wake it.
+    // Awake, the track would get full power backwards for a moment (DIR 1 with PWM still 0).
+    uint8_t bits = wantReverse ? (expOutputBits | (1 << dirPin)) : (expOutputBits & ~(1 << dirPin));
+    bool ok = expWriteBits(bits & ~(1 << EXP_MOT_SLEEP));
+    if (ok) {
+      ledcWrite(pwmPin, wantReverse ? 255 : 0);
+      delayMicroseconds(100);                            // the new signal starts with the next 50 us period
+      ok = expSetPin(EXP_MOT_SLEEP, true);
+    }
+    if (!ok) {                                           // failed: the pin may have changed anyway
+      if (expAllOff()) { dirNow = false; motorsAsleep = true; }   // so switch the motor driver off at once
       ledcWrite(pwmPin, dirNow ? 255 : 0);
       motorSpeedNow[side] = 0;
       return false;
@@ -109,7 +119,8 @@ void driveSmooth(int left, int right) {
 
 void motorsUpdate() {
   unsigned long now = millis();
-  int step = max(1, (int)(MOTOR_RAMP_PER_SEC * (now - motorLastRampMs) / 1000));
+  // At most 50 ms worth per step, so a pause in the program never turns into a jump to full speed.
+  int step = max(1, (int)(MOTOR_RAMP_PER_SEC * min(now - motorLastRampMs, 50UL) / 1000));
   motorLastRampMs = now;
   for (int side = 0; side < 2; side++) {
     int cur = motorSpeedNow[side], tgt = motorTarget[side];

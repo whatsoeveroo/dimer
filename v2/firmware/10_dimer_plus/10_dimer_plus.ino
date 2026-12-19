@@ -53,6 +53,8 @@ int edgeCountL = 0, edgeCountR = 0;
 float energy = 80;                // 0-100: tired below 10, sleeps it off
 bool chaseOn = true, stayOn = true, micOk = false, soundOk = false, friendInvited = false;
 float remoteX = 0, remoteY = 0, lastBallX = 0;
+bool driveBlocked = false;        // after Stop: ignore the joystick until it has been let go
+unsigned long stopMs = 0;
 bool edgeL = false, edgeR = false;
 int lastLoud = 0;
 
@@ -77,21 +79,42 @@ bool busySafety() { return state == EDGE_BACK || state == EDGE_TURN || state == 
 
 // ---------- entering each state ----------
 
+void wanderStep(unsigned long now);
+
+bool roaming() { return !stayOn; }      // free mode: "Stay put" is off
+
 void startIdle() {
   stopMotors();
   faceMood(MOOD_NORMAL);
   faceLook(0, 0);
   if (timePassed(millis(), manualTiltUntil)) tiltTo(0);
-  goTo(IDLE, random(1500, 5000));
+  if (roaming()) goTo(IDLE, random(500, 1600));    // free mode: only a short look around
+  else goTo(IDLE, random(1500, 5000));
 }
 
 void startWander() {
-  int curve = random(-30, 31);
-  int speed = cfg.driveSpeed * (0.7 + 0.3 * energy / 100);   // tired = slower
-  faceMood(MOOD_NORMAL);
-  faceLook(curve / 40.0, 0.2);
-  driveSmooth(speed + curve, speed - curve);
-  goTo(WANDER, random(2000, 6000));
+  static const Mood moods[] = { MOOD_NORMAL, MOOD_HAPPY, MOOD_FOCUSED, MOOD_GLEE };
+  faceMood(moods[random(4)]);
+  if (random(5) == 0) say(random(2) ? SND_BEEP : SND_HAPPY);
+  goTo(WANDER, random(4000, 10000));
+  wanderStep(millis());
+}
+
+// One stretch of a walk: mostly a curve, now and then a quick turn on the spot.
+void wanderStep(unsigned long now) {
+  int speed = cfg.driveSpeed * (0.85 + 0.15 * energy / 100);   // tired = a little slower
+  if (phase > 0 && random(5) == 0) {
+    int way = random(2) ? 1 : -1;
+    driveSmooth(way * cfg.turnSpeed, -way * cfg.turnSpeed);
+    faceLook(way, 0);
+    phaseEndMs = now + random(250, 700);
+  } else {
+    int curve = random(-50, 51);
+    driveSmooth(speed + curve, speed - curve);
+    faceLook(curve / 50.0, 0.2);
+    phaseEndMs = now + random(900, 2500);
+  }
+  phase++;
 }
 
 void startStuck() {
@@ -190,6 +213,10 @@ void startRemote() {
 void handleCommand(const NetCommand &c) {
   String n = c.name;
   if (n == "drive") {
+    if (millis() - c.atMs > 500) return;        // waited too long in the queue: do not act on it
+    bool letGo = c.a == 0 && c.b == 0;
+    if (driveBlocked && letGo && millis() - stopMs > 200) driveBlocked = false;
+    if (driveBlocked && !letGo) return;
     remoteX = constrain(c.a, -1, 1);
     remoteY = constrain(c.b, -1, 1);
     remoteLastMs = millis();
@@ -200,15 +227,16 @@ void handleCommand(const NetCommand &c) {
     Serial.printf("Driving is %s\n", motorsLocked ? "LOCKED" : "ON");
     if (state != BROKEN && !busySafety()) startIdle();
   }
-  else if (n == "say") { if (c.a >= 0 && (int)c.a < (int)SND_COUNT) say((Sound)(int)c.a); }
+  else if (n == "say") { if (c.a >= 0 && (int)c.a < (int)SND_COUNT) say((Sound)(int)c.a, true); }
   else if (n == "mood") { if (c.a >= 0 && (int)c.a < (int)MOOD_COUNT) faceMood((Mood)(int)c.a); }
-  else if (n == "hello") { if (awake()) startNotice(SND_HELLO); }
+  else if (n == "hello") { if (awake() && !busySafety()) startNotice(SND_HELLO); }
   else if (n == "dance") { if (state != BROKEN && !busySafety()) startDance(true); }
-  else if (n == "sleep") { if (state != BROKEN) startSleep(false); }
+  else if (n == "sleep") { if (state != BROKEN && !busySafety()) startSleep(false); }
   else if (n == "wake") { if (state == SLEEP) wakeUp(); }
   else if (n == "chase") { chaseOn = c.a != 0; }
-  else if (n == "stay") { stayOn = c.a != 0; if (stayOn && state != BROKEN && !busySafety()) startIdle(); }
-  else if (n == "stop") { motorsSleep(); remoteX = remoteY = 0; stayOn = true; if (state != BROKEN) startIdle(); }   // stays put until "stay" is switched off
+  else if (n == "stay") { stayOn = c.a != 0; if (state != BROKEN && !busySafety() && (stayOn || state == IDLE)) startIdle(); }
+  else if (n == "stop") { driveBlocked = true; stopMs = millis(); motorsSleep(); soundHush(); remoteX = remoteY = 0; stayOn = true; if (state != BROKEN) startIdle(); }   // stays put until "stay" is switched off
+  else if (n == "fixscreen") { if (state != BROKEN) startIdle(); motorsSleep(); faceShiftAndRestart(); }
   else if (n == "camturn") { visionSetTurn(visionTurn + 90); }
   else if (n == "learnball") { visionLearnedHue = -1; visionLearnBall = true; }
   else if (n == "save") { storeSave(); say(SND_BEEP); faceShowText("Settings saved", "", 1500); }
@@ -224,6 +252,11 @@ void handleCommand(const NetCommand &c) {
   else if (n == "setting") {
     int i = (int)c.a;
     if (i < 0 || i >= NET_SETTING_COUNT) return;
+    // Never change a track's direction or strength while backing away from an edge: it could drive forward.
+    if (!strncmp(netSettings[i].key, "mot", 3)) {
+      if (busySafety()) return;
+      motorsSleep();
+    }
     if (!netApplySetting(i, c.b)) return;
     if (!strncmp(netSettings[i].key, "mot", 3) || !strcmp(netSettings[i].key, "driveSpeed") ||
         !strcmp(netSettings[i].key, "turnSpeed")) {                   // motor settings: stop first
@@ -354,10 +387,16 @@ void loop() {
   if (Serial.available()) {                         // USB key j = one camera picture
     int key = Serial.read();
     if (key == 'j') serialSnapshot();
+    if (key == 'f') { motorsSleep(); faceShiftAndRestart(); Serial.println("Screen: one extra clock pulse and a restart"); }   // same as Fix screen
   }
 
   NetCommand cmdIn;
   while (netGetCommand(cmdIn)) handleCommand(cmdIn);
+  if (__atomic_exchange_n(&netStopAsked, false, __ATOMIC_SEQ_CST)) {   // last, so nothing above undoes it
+    NetCommand stopNow = {};
+    strlcpy(stopNow.name, "stop", sizeof(stopNow.name));
+    handleCommand(stopNow);
+  }
 
   VisionResult vis = visionOk ? visionGet() : VisionResult{};
   if (vis.frameMs && millis() - vis.frameMs > 400) {      // old picture (camera stalled): trust nothing in it
@@ -382,11 +421,12 @@ void loop() {
 
     if (edgeL && edgeR) {
       if (bothEdgesSinceMs == 0) bothEdgesSinceMs = now;
-      if (now - bothEdgesSinceMs > 300 && state != LIFTED && state != EDGE_BACK && state != TEST) startLifted();
+      if (now - bothEdgesSinceMs > 300 && state != LIFTED && state != TEST &&
+          (state != EDGE_BACK || now - bothEdgesSinceMs > 900)) startLifted();   // picked up while backing away, too
     } else bothEdgesSinceMs = 0;
 
     bool movingForward = state == WANDER || state == EDGE_TURN || state == CHASE || state == SEARCH ||
-                         state == CURIOUS || state == DANCE || state == FRIEND;
+                         state == CURIOUS || (state == DANCE && !stayOn) || state == FRIEND;
     if (movingForward && (edgeL || edgeR)) startEdge(edgeL, edgeR);
   }
 
@@ -394,6 +434,20 @@ void loop() {
   micMuted = soundRecentlyPlayed();
   lastLoud = max((int)(lastLoud * 0.8), micOk ? micLoudness() : 0);
   int claps = micOk ? micTakeClaps() : 0;
+  if (claps == 1 && motorsMoving()) claps = 0;      // a bump or motor noise: only 2 or 3 claps count while driving
+  // Steady noise looks like clapping. At most one reaction in 4 s, and after 6 in a minute no more
+  // clap reactions until the next start.
+  static unsigned long clapTimes[6] = {0}, lastClapMs = 0;
+  static int clapAt = 0;
+  static bool clapsOff = false;
+  if (clapsOff || (lastClapMs != 0 && now - lastClapMs < 4000)) claps = 0;
+  if (claps > 0) {
+    if (clapTimes[clapAt] != 0 && now - clapTimes[clapAt] < 60000) {
+      clapsOff = true;
+      claps = 0;
+      Serial.println("Too noisy: claps are ignored until the next start");
+    } else { clapTimes[clapAt] = lastClapMs = now; clapAt = (clapAt + 1) % 6; }
+  }
   if (claps > 0 && state != BROKEN && !busySafety()) {
     addEnergy(15);
     if (claps >= 3) startSleep(false);
@@ -412,10 +466,11 @@ void loop() {
   // 4) Energy, and the room light.
   if (now - lastEnergyMs > 1000) {
     lastEnergyMs = now;
-    if (state == SLEEP) addEnergy(0.5);
-    else if (state != BROKEN) addEnergy(-0.12);       // about 13 minutes from full to empty
+    if (state == SLEEP) addEnergy(roaming() ? 1.5 : 0.5);
+    else if (state != BROKEN) addEnergy(-0.06);       // about 25 minutes from full to empty
   }
-  if (visionOk && vis.frameMs) {
+  if (!vis.frameMs || millis() - vis.frameMs > 1000) darkSinceMs = lightSinceMs = 0;   // no fresh picture: do not guess
+  else if (visionOk) {
     bool dark = vis.brightness < cfg.darkLevel;
     bool light = vis.brightness > cfg.darkLevel + 15;
     darkSinceMs = dark ? (darkSinceMs ? darkSinceMs : now) : 0;
@@ -461,7 +516,7 @@ void loop() {
       if (energy < 10) { startSleep(false); break; }
       if (darkSinceMs && now - darkSinceMs > 5000) { startSleep(true); break; }
       if (stateTimeUp()) {
-        if (canMove && random(100) < 30 + energy * 0.5) startWander();
+        if (canMove && random(100) < 92) startWander();
         else { if (random(3) == 0) say(random(2) ? SND_BEEP : SND_QUESTION); startIdle(); }
       }
       break;
@@ -470,6 +525,7 @@ void loop() {
     case WANDER:
       if (chaseOn && vis.ballSeen && timePassed(now, chaseCooldownUntil)) startChase();
       else if (stateTimeUp()) startIdle();
+      else if (timePassed(now, phaseEndMs)) wanderStep(now);
       break;
 
     case CURIOUS:
@@ -597,7 +653,7 @@ void loop() {
       break;
 
     case EDGE_TURN:
-      if (stateTimeUp()) startIdle();
+      if (stateTimeUp()) { if (roaming()) startWander(); else startIdle(); }
       break;
 
     case STUCK:
@@ -618,7 +674,7 @@ void loop() {
       break;
 
     case SLEEP: {
-      bool rested = energy >= 100 && !darkSinceMs;
+      bool rested = energy >= (roaming() ? 70 : 100) && !darkSinceMs;   // free mode: a short nap
       bool lightsOn = faceMoodNow == MOOD_ASLEEP && lightSinceMs && now - lightSinceMs > 3000 && energy > 30;
       if (rested || lightsOn) wakeUp();
       break;
