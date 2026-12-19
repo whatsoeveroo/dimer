@@ -96,6 +96,20 @@ void motorsUpdate() {
   motorLastRampMs = now;
   for (int side = 0; side < 2; side++) {
     int cur = motorSpeedNow[side], tgt = motorTarget[side];
+    // Stopped with the direction pin still on "reverse"? After a short brake, set it back to
+    // forward (DIR 0 + PWM 0 = off). If the XIAO ever restarts, its PWM pin drops to 0, and
+    // DIR 1 + PWM 0 would be FULL reverse; with DIR 0 it is simply off.
+    if (cur == 0 && tgt == 0) {
+      int dirPin = (side == MOTOR_LEFT) ? EXP_MOT_L_DIR : EXP_MOT_R_DIR;
+      int pwmPin = (side == MOTOR_LEFT) ? PIN_MOT_L_PWM : PIN_MOT_R_PWM;
+      if (expGetPin(dirPin) && now - motorStoppedAtMs[side] > 100) {
+        // Switch the driver off for the change, so no in-between state can move the track.
+        if (expSetPin(EXP_MOT_SLEEP, false)) {
+          if (expSetPin(dirPin, false)) ledcWrite(pwmPin, 0);
+          expSetPin(EXP_MOT_SLEEP, true);
+        }
+      }
+    }
     if (cur == tgt) continue;
     if ((cur > 0 && tgt < 0) || (cur < 0 && tgt > 0)) tgt = 0;    // pass through 0 when reversing
     int next = (cur < tgt) ? min(cur + step, tgt) : max(cur - step, tgt);
