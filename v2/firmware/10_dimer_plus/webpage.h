@@ -37,7 +37,7 @@ details summary{cursor:pointer;color:var(--dim)}.note{color:var(--dim);font-size
 
 <section class="card"><h2>Drive</h2>
 <div class="drive"><div id="pad"><div id="knob"></div></div>
-<div class="vslider"><span>head up</span><input id="tilt" type="range" min="0" max="3" value="0"><span>rest</span></div></div>
+<div class="vslider"><span>head up</span><input id="tilt" type="range" min="0" max="2" value="0"><span>rest</span></div></div>
 <p class="note">Drag to drive. Dimer still refuses to drive off the table edge.</p></section>
 
 <section class="card"><h2>Do something</h2><div class="row">
@@ -104,7 +104,7 @@ async function poll(){try{const s=await (await fetch('/api/status')).json();
   const e=v=>v?'<span class="edge-no">no table</span>':'<span class="edge-ok">table</span>';
   $('#stats').innerHTML=stat('Energy',s.energy+' %',s.energy/100)+stat('Edge left',e(s.edgeL))+stat('Edge right',e(s.edgeR))+
    stat('Loudness',s.loud,s.loud/20000)+stat('Room light',s.light,s.light/255)+stat('Movement seen',Math.round(s.motion*100)+' %',s.motion*3)+
-   stat('Ball',s.ball?`seen, ${Math.round(s.ballSize*1000)/10} % of view`:'not seen')+stat('Head',s.tilt+'°',s.tilt/3)+
+   stat('Ball',s.ball?`seen, ${Math.round(s.ballSize*1000)/10} % of view`:'not seen')+stat('Head',s.tilt+'°',s.tilt/2)+
    stat('Tracks',`L ${s.motL} / R ${s.motR}`)+stat('Friend',s.friend?`${s.friend} (${s.friendRssi} dBm)`:'none nearby')+
    stat('Camera',s.cam?s.fps+' fps':'off')+stat('Up time',Math.round(s.up/60)+' min')+stat('Address',s.ip)+stat('Free memory',Math.round(s.heap/1024)+' KB');
 }catch(e){$('#state').textContent='offline'}setTimeout(poll,400)}
