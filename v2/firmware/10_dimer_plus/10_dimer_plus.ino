@@ -375,7 +375,7 @@ void loop() {
   unsigned long now = millis();
   netUpdate();
   if (!netOtaActive && !loopWatched) { enableLoopWDT(); loopWatched = true; }   // program hangs for 5 s: restart, tracks off
-  if (state != BROKEN && !motorsCheck() && state != STUCK) startStuck();
+  if (state != BROKEN && !motorsCheck() && state != STUCK && state != LIFTED) startStuck();
   if (netOtaActive) {                               // a wireless upload is running: hold still
     stopMotors();
     faceShowText("Updating...", "do not switch off", 2000);
@@ -419,7 +419,9 @@ void loop() {
     // until it answers again and shows table under both sensors for a second.
     if (!chipOk && state != STUCK && state != LIFTED) startStuck();
 
-    if (edgeL && edgeR) {
+    // Only real sensor readings count as "lifted". Without the chip (board switched off, USB still in) it
+    // stays STUCK: otherwise "scared" and "whee" set each other off without end.
+    if (chipOk && edgeL && edgeR) {
       if (bothEdgesSinceMs == 0) bothEdgesSinceMs = now;
       if (now - bothEdgesSinceMs > 300 && state != LIFTED && state != TEST &&
           (state != EDGE_BACK || now - bothEdgesSinceMs > 900)) startLifted();   // picked up while backing away, too
