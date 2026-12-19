@@ -300,12 +300,16 @@ void netBegin() {
 
   ArduinoOTA.setHostname(netHostname);
   ArduinoOTA.setPassword(AP_PASSWORD);
+  ArduinoOTA.setTimeout(8000);   // wait up to 8 s for data, so a stalling Wi-Fi link doesn't end the update
   ArduinoOTA.onStart([]() {
     netOtaActive = true;
     visionPaused = true;
     if (netOnOtaStart) netOnOtaStart();    // stop the tracks now: the upload blocks the loop
   });
-  ArduinoOTA.onError([](ota_error_t) { netOtaActive = false; visionPaused = false; });
+  ArduinoOTA.onError([](ota_error_t e) {
+    netOtaActive = false; visionPaused = false;
+    Serial.printf("Wireless update failed (error %u)\n", (unsigned)e);
+  });
   ArduinoOTA.begin();
 
   httpd_config_t conf = HTTPD_DEFAULT_CONFIG();
