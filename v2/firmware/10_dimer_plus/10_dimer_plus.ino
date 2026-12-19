@@ -47,7 +47,8 @@ int phase = 0;
 int turnDirection = 1;            // 1 = right, -1 = left
 int edgeCountL = 0, edgeCountR = 0;
 float energy = 80;                // 0-100: tired below 10, sleeps it off
-bool chaseOn = true, stayOn = false, micOk = false, soundOk = false, friendInvited = false;
+bool chaseOn = true, stayOn = true,   // stays put at start-up until "Stay put" is switched off on the page
+     micOk = false, soundOk = false, friendInvited = false;
 float remoteX = 0, remoteY = 0, lastBallX = 0;
 bool edgeL = false, edgeR = false;
 int lastLoud = 0;
@@ -474,7 +475,8 @@ void loop() {
         phase = step;
         phaseEndMs = 1;
         if (step < 16) {
-          driveSmooth(moves[step][0] * cfg.turnSpeed / 100, moves[step][1] * cfg.turnSpeed / 100);
+          if (stayOn) stopMotors();   // staying put: dance with the face only
+          else driveSmooth(moves[step][0] * cfg.turnSpeed / 100, moves[step][1] * cfg.turnSpeed / 100);
           tiltTo(moves[step][2], 150);
           faceMood(step % 4 < 2 ? MOOD_HAPPY : MOOD_LOVE);
           faceLook((step % 2) ? 0.8 : -0.8, 0);
