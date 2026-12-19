@@ -34,9 +34,9 @@
 // 1 = the head servo is used. 0 = it is never powered and the head stays still at rest
 // (set to 0 after the servo buzzed at every angle inside the closed head).
 #define TILT_ENABLED      0
-// The screen's RES wire goes to D2 (J9's SV pin), now that the servo is unplugged.
-// Dimer then resets the screen at every start, also after a Wi-Fi update.
-#define FACE_RES_PIN      D2
+// If the servo is ever unplugged, the screen's RES wire can move from J9 3V to J9 SV (= D2).
+// Dimer then resets the screen at every start, also after a Wi-Fi update. Only then:
+// #define FACE_RES_PIN      D2
 // Servo pulse (in microseconds) for the resting position: the head tilted about 26 degrees up.
 // A nod dips 1 degree down from here to 1225 us, the lowest the head may ever go
 // (see TILT_SAFE_REST_US in dimer_v2_pins.h).
