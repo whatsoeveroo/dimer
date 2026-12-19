@@ -113,6 +113,7 @@ NetSetting netSettings[] = {
   {"faceInvert", &cfg.faceInvert, 'i', 0, 0, 1}, {"faceSwapRB", &cfg.faceSwapRB, 'i', 0, 0, 1},
   {"eyeR", &cfg.eyeR, 'i', 0, 0, 255}, {"eyeG", &cfg.eyeG, 'i', 0, 0, 255}, {"eyeB", &cfg.eyeB, 'i', 0, 0, 255},
   {"motLFlip", &cfg.motLFlip, 'i', 0, 0, 1}, {"motRFlip", &cfg.motRFlip, 'i', 0, 0, 1},
+  {"motLTrim", &cfg.motLTrim, 'i', 0, 50, 150}, {"motRTrim", &cfg.motRTrim, 'i', 0, 50, 150},
   {"driveSpeed", &cfg.driveSpeed, 'i', 0, 0, 255}, {"turnSpeed", &cfg.turnSpeed, 'i', 0, 0, 255},
   {"tiltZeroUs", &cfg.tiltZeroUs, 'i', 0, 1000, 2000}, {"tiltDirection", &cfg.tiltDirection, 'i', 0, -1, 1},
   {"tiltUsPerDeg", &cfg.tiltUsPerDeg, 'f', 0, 5, 20},

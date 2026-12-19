@@ -32,6 +32,12 @@
 #ifndef MOT_R_FLIP
 #define MOT_R_FLIP 0
 #endif
+#ifndef MOT_L_TRIM
+#define MOT_L_TRIM 100
+#endif
+#ifndef MOT_R_TRIM
+#define MOT_R_TRIM 100
+#endif
 #ifndef DRIVE_SPEED
 #define DRIVE_SPEED 150
 #endif
@@ -82,6 +88,7 @@ struct DimerConfig {
   int faceSwapRB;
   int eyeR, eyeG, eyeB;
   int motLFlip, motRFlip;
+  int motLTrim, motRTrim;      // percent of the asked speed each track gets (balances the two motors)
   int driveSpeed, turnSpeed;
   int tiltZeroUs, tiltDirection;
   float tiltUsPerDeg;
@@ -97,7 +104,7 @@ struct DimerConfig {
 
 DimerConfig cfg = {
   FACE_ROTATION, FACE_IPS_PLUGIN, FACE_INVERT, FACE_SWAP_RB, FACE_EYE_R, FACE_EYE_G, FACE_EYE_B,
-  MOT_L_FLIP, MOT_R_FLIP, DRIVE_SPEED, TURN_SPEED,
+  MOT_L_FLIP, MOT_R_FLIP, MOT_L_TRIM, MOT_R_TRIM, DRIVE_SPEED, TURN_SPEED,
   TILT_ZERO_US, TILT_DIRECTION, TILT_US_PER_DEG,
   SOUND_VOLUME, CLAP_LEVEL, CAM_FLIP, CAM_MIRROR, BALL_HUE, DARK_LEVEL,
   ROBOT_NAME, WIFI_NAME, WIFI_PASSWORD

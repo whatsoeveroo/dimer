@@ -86,7 +86,7 @@ pad.onpointerup=end;pad.onpointercancel=end;
 // settings
 const HELP={name:['Name','shown on the page and to the other Dimer'],faceRotation:['Face rotation','1 or 3; swap if upside down'],
 faceIpsPlugin:['Screen type','0 or 1: change if shapes look slanted or shifted (restart)'],faceInvert:['Invert colours','0 or 1: change if the background is white (restart)'],faceSwapRB:['Swap red/blue','0 or 1: change if the eyes are yellow (restart)'],eyeR:['Eye red','0-255'],eyeG:['Eye green','0-255'],eyeB:['Eye blue','0-255'],
-motLFlip:['Left track flip','1 if it runs backwards'],motRFlip:['Right track flip','1 if it runs backwards'],driveSpeed:['Drive speed','0-255'],turnSpeed:['Turn speed','0-255'],
+motLFlip:['Left track flip','1 if it runs backwards'],motRFlip:['Right track flip','1 if it runs backwards'],motLTrim:['Left track strength','percent, 100 = normal'],motRTrim:['Right track strength','percent, 100 = normal; raise it if the robot curves right'],driveSpeed:['Drive speed','0-255'],turnSpeed:['Turn speed','0-255'],
 tiltZeroUs:['Head zero pulse','microseconds where the head looks ahead'],tiltDirection:['Head direction','1 or -1'],tiltUsPerDeg:['Head pulse per degree','about 11'],
 soundVolume:['Volume','0-10000'],clapLevel:['Clap level','see loudness below while you clap'],camFlip:['Camera upside down','0 or 1'],camMirror:['Camera mirrored','0 or 1'],
 ballHue:['Ball colour (hue)','0 red, 20 orange, 60 yellow, 120 green, 220 blue, 300 pink'],darkLevel:['Dark level','room brightness that means night'],

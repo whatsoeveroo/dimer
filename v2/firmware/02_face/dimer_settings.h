@@ -25,6 +25,10 @@
 // If a track runs backwards when it should go forwards, change its 0 to 1.
 #define MOT_L_FLIP        0
 #define MOT_R_FLIP        1
+// Track strength in percent (100 = normal). If the robot curves to one side, raise the
+// weaker track a little, e.g. 110.
+#define MOT_L_TRIM        100
+#define MOT_R_TRIM        112
 // Cruising speed, 0-255. Start slow.
 #define DRIVE_SPEED       150
 #define TURN_SPEED        150

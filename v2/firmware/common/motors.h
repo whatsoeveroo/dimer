@@ -39,7 +39,8 @@ bool motorSet(int side, int speed) {
 
   bool dirNow = expGetPin(dirPin);                       // what the direction pin really is
   bool wantReverse = speed != 0 && ((speed < 0) != flip);
-  int amount = abs(speed);
+  int trim = (side == MOTOR_LEFT) ? cfg.motLTrim : cfg.motRTrim;   // balance a weaker motor
+  int amount = min(255, abs(speed) * trim / 100);
 
   if (speed == 0) {                                      // stop: no need to touch the direction pin
     ledcWrite(pwmPin, dirNow ? 255 : 0);                 // DIR 1 + PWM 255 = brake, DIR 0 + PWM 0 = coast
