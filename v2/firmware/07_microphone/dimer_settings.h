@@ -34,11 +34,13 @@
 // 1 = the head servo is used. 0 = it is never powered and the head stays still at rest
 // (set to 0 after the servo buzzed at every angle inside the closed head).
 #define TILT_ENABLED      0
-// Servo pulse (in microseconds) for the resting position: the head tilted 25 degrees up.
-// The head never goes lower than this (see TILT_SAFE_REST_US in dimer_v2_pins.h).
-#define TILT_ZERO_US      1225
-// 1 if a bigger angle lifts the head up, -1 if it pushes the head down.
-#define TILT_DIRECTION    -1
+// Servo pulse (in microseconds) for the resting position: the head tilted about 26 degrees up.
+// A nod dips 1 degree down from here to 1225 us, the lowest the head may ever go
+// (see TILT_SAFE_REST_US in dimer_v2_pins.h).
+#define TILT_ZERO_US      1214
+// 1 = a bigger angle gives a longer pulse. On this robot a longer pulse moves the head DOWN,
+// so angles count downward from the resting position (a nod dips down, then comes back).
+#define TILT_DIRECTION    1
 // About 11 microseconds per degree for an SG90.
 #define TILT_US_PER_DEG   11.0
 

@@ -48,10 +48,10 @@
 #define TILT_ENABLED 1
 #endif
 #ifndef TILT_ZERO_US
-#define TILT_ZERO_US 1225
+#define TILT_ZERO_US 1214
 #endif
 #ifndef TILT_DIRECTION
-#define TILT_DIRECTION -1
+#define TILT_DIRECTION 1
 #endif
 #ifndef TILT_US_PER_DEG
 #define TILT_US_PER_DEG 11.0

@@ -37,7 +37,7 @@ details summary{cursor:pointer;color:var(--dim)}.note{color:var(--dim);font-size
 
 <section class="card"><h2>Drive</h2>
 <div class="drive"><div id="pad"><div id="knob"></div></div>
-<div class="vslider"><span>head up</span><input id="tilt" type="range" min="0" max="1" value="0"><span>rest</span></div></div>
+<div class="vslider"><span>nod down</span><input id="tilt" type="range" min="0" max="1" value="0"><span>rest</span></div></div>
 <p class="note">Drag to drive. Dimer still refuses to drive off the table edge.</p></section>
 
 <section class="card"><h2>Do something</h2><div class="row">
@@ -87,7 +87,7 @@ pad.onpointerup=end;pad.onpointercancel=end;
 const HELP={name:['Name','shown on the page and to the other Dimer'],faceRotation:['Face rotation','1 or 3; swap if upside down'],
 faceIpsPlugin:['Screen type','0 or 1: change if shapes look slanted or shifted (restart)'],faceInvert:['Invert colours','0 or 1: change if the background is white (restart)'],faceSwapRB:['Swap red/blue','0 or 1: change if the eyes are yellow (restart)'],eyeR:['Eye red','0-255'],eyeG:['Eye green','0-255'],eyeB:['Eye blue','0-255'],
 motLFlip:['Left track flip','1 if it runs backwards'],motRFlip:['Right track flip','1 if it runs backwards'],motLTrim:['Left track strength','percent, 100 = normal'],motRTrim:['Right track strength','percent, 100 = normal; raise it if the robot curves right'],driveSpeed:['Drive speed','0-255'],turnSpeed:['Turn speed','0-255'],
-tiltZeroUs:['Head zero pulse','microseconds for the resting position (lowest allowed)'],tiltDirection:['Head direction','1 or -1'],tiltUsPerDeg:['Head pulse per degree','about 11'],
+tiltZeroUs:['Head zero pulse','microseconds for the resting position'],tiltDirection:['Head direction','1 or -1'],tiltUsPerDeg:['Head pulse per degree','about 11'],
 soundVolume:['Volume','0-10000'],clapLevel:['Clap level','see loudness below while you clap'],camFlip:['Camera upside down','0 or 1'],camMirror:['Camera mirrored','0 or 1'],
 ballHue:['Ball colour (hue)','0 red, 20 orange, 60 yellow, 120 green, 220 blue, 300 pink'],darkLevel:['Dark level','room brightness that means night'],
 wifiName:['Home Wi-Fi name','empty = Dimer makes its own Wi-Fi (restart)'],wifiPassword:['Home Wi-Fi password','hidden once set (restart)']};

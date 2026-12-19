@@ -24,15 +24,15 @@
 // (P0, P1, P4 outputs; the rest inputs), then set P4 = 1 to wake the motor driver.
 // Before reversing a motor, set its PWM to 0 for ~20 ms.
 
-// Head tilt servo (SG90). 0 deg = the resting position (already tilted up; the head never looks down),
-// TILT_MAX_DEG = looking further up. Do not drive past the stops.
+// Head tilt servo (SG90). 0 deg = the resting position (tilted up), TILT_MAX_DEG = the nod's lowest point.
+// The head never goes below TILT_SAFE_REST_US or above TILT_SAFE_UP_US. Do not drive past the stops.
 #define PIN_SERVO_TILT D2
 #define TILT_MIN_DEG   0
 #define TILT_MAX_DEG   1 
 // Hard pulse limits, checked on every pulse whatever the settings say. With the servo as fitted,
 // a LONGER pulse moves the head DOWN, so no pulse may be longer than the resting one (1225 us).
-#define TILT_SAFE_REST_US  1225   // lowest head position allowed (the resting position)
-#define TILT_SAFE_UP_US    1214   // highest head position allowed (1 deg above rest; a small, gentle nod)
+#define TILT_SAFE_REST_US  1225   // lowest head position allowed (the bottom of a nod)
+#define TILT_SAFE_UP_US    1214   // highest head position allowed (the resting position)
 #define TILT_MAX_SPEED_DPS   20   // fastest head move, degrees per second (slow and gentle)
 #define TILT_RELAX_MS       500   // after a move, hold this long, then stop the pulses so the servo rests quietly
 
