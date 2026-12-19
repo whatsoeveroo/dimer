@@ -29,7 +29,7 @@ void tiltBegin() {
 
 void tiltTo(float deg, float degPerSec = 60) {
   tiltTargetDeg = constrain(deg, TILT_MIN_DEG, TILT_MAX_DEG);
-  tiltSpeedDegPerSec = degPerSec;
+  tiltSpeedDegPerSec = min(degPerSec, (float)TILT_MAX_SPEED_DPS);   // never faster than the gentle limit
 }
 
 // Jump the remembered position (used after testing raw pulses, so the next move starts from here).

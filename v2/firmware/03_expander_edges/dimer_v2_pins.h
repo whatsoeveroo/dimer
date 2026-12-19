@@ -33,6 +33,7 @@
 // a LONGER pulse moves the head DOWN, so no pulse may be longer than the resting one (1225 us).
 #define TILT_SAFE_REST_US  1225   // lowest head position allowed (the resting position)
 #define TILT_SAFE_UP_US     950   // highest head position allowed
+#define TILT_MAX_SPEED_DPS   20   // fastest head move, degrees per second (slow and gentle)
 
 // I2C bus: PCA9534 expander (address 0x20). Registers: 0x00 input, 0x01 output, 0x02 polarity, 0x03 config (1 = input)
 #define PIN_I2C_SDA    D4
