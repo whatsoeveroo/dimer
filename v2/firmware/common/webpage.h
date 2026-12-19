@@ -125,7 +125,7 @@ async function poll(){try{const s=await (await fetch('/api/status')).json();
   if(!s.driving)$('#camnote').textContent='Tracks are switched off after a fault. Restart Dimer to drive again.';
   $('#chase').classList.toggle('on',!!s.chase);$('#stay').classList.toggle('on',!!s.stay);
   const e=v=>v?'<span class="edge-no">no table</span>':'<span class="edge-ok">table</span>';
-  $('#stats').innerHTML=stat('Energy',s.energy+' %',s.energy/100)+stat('Edge left',e(s.edgeL))+stat('Edge right',e(s.edgeR))+
+  $('#stats').innerHTML=stat('Mood energy',s.energy+' %',s.energy/100)+stat('Edge left',e(s.edgeL))+stat('Edge right',e(s.edgeR))+
    stat('Loudness',s.loud,s.loud/20000)+stat('Room light',s.light,s.light/255)+stat('Movement seen',Math.round(s.motion*100)+' %',s.motion*3)+
    stat('Ball',s.ball?`seen, ${Math.round(s.ballSize*1000)/10} %`:'not seen')+
    stat('Tracks',`L ${s.motL} / R ${s.motR}`)+stat('Friend',s.friend?`${s.friend} (${s.friendRssi} dBm)`:'none nearby')+
