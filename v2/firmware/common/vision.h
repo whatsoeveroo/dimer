@@ -77,10 +77,12 @@ VisionResult visionGet() {
 // Dimer acts on (left/right of the ball and of movement). Kept after switching off.
 #include <Preferences.h>
 volatile int visionTurn = 90;
+void visionApplyOrientation();
 void visionSetTurn(int deg) {
   visionTurn = ((deg % 360) + 360) % 360;
   Preferences p;
   if (p.begin("dimercam", false)) { p.putInt("turn", visionTurn); p.end(); }
+  visionApplyOrientation();
 }
 void visionLoadTurn() {
   Preferences p;
@@ -93,11 +95,19 @@ void visionToUpright(float &x, float &y) {
   else if (visionTurn == 270) { x = b;  y = -a; }    // the raw top becomes the left side
 }
 
+// As built, this camera gave a mirror picture: a raised right hand showed on the right side, as in a
+// mirror (tested 2026-12-21). Dimer then turned away from a person instead of towards them. Flipping one
+// axis of the sensor puts that right. Which axis depends on how the camera sits: for a sideways camera
+// (turn 90 or 270) left/right of the upright picture is the sensor's up/down.
+#ifndef VISION_UNMIRROR
+#define VISION_UNMIRROR 1
+#endif
 void visionApplyOrientation() {
   sensor_t *s = esp_camera_sensor_get();
   if (!s) return;
-  s->set_vflip(s, cfg.camFlip);
-  s->set_hmirror(s, cfg.camMirror);
+  bool sideways = visionTurn == 90 || visionTurn == 270;
+  s->set_vflip(s, cfg.camFlip ^ (VISION_UNMIRROR && sideways ? 1 : 0));
+  s->set_hmirror(s, cfg.camMirror ^ (VISION_UNMIRROR && !sideways ? 1 : 0));
 }
 
 // Colour of one pixel (camera RGB565, high byte first) -> hue 0-359, or -1 if too grey or dark.
@@ -336,8 +346,8 @@ bool visionBegin() {
   esp_err_t err = visionSmall ? visionCameraStart(FRAMESIZE_QVGA) : ESP_FAIL;
   if (err != ESP_OK && err != ESP_ERR_NOT_FOUND && err != ESP_ERR_NOT_SUPPORTED) err = visionCameraStart(FRAMESIZE_QQVGA);
   if (err != ESP_OK) return false;
-  visionApplyOrientation();
   visionLoadTurn();
+  visionApplyOrientation();
   // Memory for the face search (about 460 KB of the 8 MB PSRAM). Without it everything else still works.
   const int bw = VIS_W * 2, bh = VIS_H * 2;
   visionGray = (uint8_t *)ps_malloc(bw * bh);

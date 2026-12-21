@@ -71,6 +71,11 @@ unsigned long followStoppedMs = 0;         // when the last push ended
 
 // ---------- small helpers ----------
 
+// Looks towards something on Dimer's own left or right (x > 0 = Dimer's right, as the camera and the
+// tracks count it). faceLook() counts as you see the screen from the front, and Dimer's right is your
+// left, so the sign is turned round here, in one place.
+void lookAt(float x, float y) { faceLook(-x, y); }
+
 void goTo(State s, unsigned long lengthMs = 0) {
   state = s;
   stateStartMs = millis();
@@ -122,12 +127,12 @@ void wanderStep(unsigned long now) {
   } else if (phase > 0 && random(5) == 0) {
     int way = random(2) ? 1 : -1;
     driveSmooth(way * cfg.turnSpeed, -way * cfg.turnSpeed);
-    faceLook(way, 0);
+    lookAt(way, 0);
     phaseEndMs = now + random(250, 700);
   } else {
     int curve = random(-50, 51) * min(speed, 150) / 150;        // a slow walk gets a gentle curve
     driveSmooth(speed + curve, speed - curve);
-    faceLook(constrain(curve / 50.0, -1.0, 1.0), 0.2);
+    lookAt(constrain(curve / 50.0, -1.0, 1.0), 0.2);
     phaseEndMs = now + random(900, 2500);
   }
   phase++;
@@ -520,6 +525,15 @@ void loop() {
     // until it answers again and shows table under both sensors for a second.
     if (!chipOk && state != STUCK && state != LIFTED) startStuck();
 
+    // The chip was silent for a while and answers again: the power board was switched off and on with
+    // the USB cable in. The screen lost its power too, so it must be started again or it stays dark.
+    static unsigned long chipLostMs = 0;
+    if (!chipOk) { if (chipLostMs == 0) chipLostMs = now; }
+    else if (chipLostMs != 0) {
+      if (now - chipLostMs > 500) { motorsSleep(); faceRestart(); Serial.println("Power board is back: screen started again"); }
+      chipLostMs = 0;
+    }
+
     // Only real sensor readings count as "lifted". Without the chip (board switched off, USB still in) it
     // stays STUCK: otherwise "scared" and "whee" set each other off without end.
     if (chipOk && edgeL && edgeR) {
@@ -606,7 +620,7 @@ void loop() {
       bool canMove = !stayOn;
       if (chaseOn && canMove && vis.ballSeen && timePassed(now, chaseCooldownUntil)) { startChase(); break; }
       if (personHere()) {                                       // a face: look at it, and say hello
-        faceLook(personX, personY * 0.7);
+        lookAt(personX, personY * 0.7);
         nextGlanceMs = now + 1200;
         if (followOn) { startFollow(); break; }
         if (!greeted) {
@@ -615,7 +629,7 @@ void loop() {
           if (greetMs == 0 || now - greetMs > 30000) { say(SND_HELLO); greetMs = now; }
         }
       } else if (visionSteady && vis.motion > 0.015) {          // something moved: look at it
-        faceLook(vis.motionX, vis.motionY * 0.7);
+        lookAt(vis.motionX, vis.motionY * 0.7);
         nextGlanceMs = now + 1500;
         if (vis.motionY < -0.4 && timePassed(now, manualTiltUntil)) tiltTo(18, 40);   // movement up high: a person?
         if (canMove && vis.motion > 0.05 && fabs(vis.motionX) > 0.4) {
@@ -653,7 +667,7 @@ void loop() {
           driveSmooth(turnDirection * cfg.turnSpeed, -turnDirection * cfg.turnSpeed);
         } else if (timePassed(now, phaseEndMs)) { stopMotors(); phase++; phaseEndMs = now + 900; }
       } else {                                                 // looking
-        if (visionSteady && vis.motion > 0.015) faceLook(vis.motionX, vis.motionY * 0.7);
+        if (visionSteady && vis.motion > 0.015) lookAt(vis.motionX, vis.motionY * 0.7);
         if (timePassed(now, phaseEndMs)) {
           if (phase < 7 && visionSteady && vis.motion > 0.03 && fabs(vis.motionX) > 0.35) {
             turnDirection = vis.motionX > 0 ? 1 : -1;
@@ -670,7 +684,7 @@ void loop() {
       if (vis.ballSeen) {
         lastBallMs = now;
         lastBallX = vis.ballX;
-        faceLook(vis.ballX, vis.ballY * 0.7);
+        lookAt(vis.ballX, vis.ballY * 0.7);
         if (timePassed(now, manualTiltUntil)) tiltTo(vis.ballY < -0.5 ? 15 : 0, 30);
         if (vis.ballSize > 0.10) {                              // close enough: got it!
           stopMotors();
@@ -698,7 +712,7 @@ void loop() {
 
     case SEARCH:                                               // spin slowly where the ball was last seen
       driveSmooth(turnDirection * cfg.turnSpeed * 0.6, -turnDirection * cfg.turnSpeed * 0.6);
-      faceLook(turnDirection, 0);
+      lookAt(turnDirection, 0);
       if (vis.ballSeen) { faceMood(MOOD_FOCUSED); lastBallMs = now; goTo(CHASE); }
       else if (stateTimeUp()) { say(SND_QUESTION); chaseCooldownUntil = now + 4000; startIdle(); }
       break;
@@ -757,7 +771,7 @@ void loop() {
           followGain = constrain(followGain, 0.3, 3.0);
           followLastX = 0;
         }
-        faceLook(personX, personY * 0.7);
+        lookAt(personX, personY * 0.7);
         followSearches = 0;
         if (fabs(personX) > 0.1) followSide = personX > 0 ? 1 : -1;
         if (fabs(personX) > 0.18) {                            // off to one side: turn that way
@@ -775,7 +789,7 @@ void loop() {
         if (way) {
           pushMs = followGain * 220;
           faceMood(MOOD_SURPRISED);
-          faceLook(way, 0);
+          lookAt(way, 0);
         }
       }
       if (way) {
@@ -800,7 +814,7 @@ void loop() {
         stopMotors();
       } else if (l != 0 || r != 0) faceMood(MOOD_FOCUSED);
       driveSmooth(constrain(l, -255, 255), constrain(r, -255, 255));
-      faceLook(remoteX, -remoteY * 0.5);
+      lookAt(remoteX, -remoteY * 0.5);
       if (now - remoteLastMs > 10000) startIdle();             // 10 s without the joystick: back to normal
       break;
     }
@@ -811,7 +825,7 @@ void loop() {
       else clearSinceMs = 0;
       if (clearSinceMs && now - clearSinceMs > 200 && now - stateStartMs > 400) {
         driveSmooth(turnDirection * cfg.turnSpeed, -turnDirection * cfg.turnSpeed);
-        faceLook(turnDirection, 0);
+        lookAt(turnDirection, 0);
         goTo(EDGE_TURN, random(400, 900));
       } else if (stateTimeUp()) startStuck();
       break;
@@ -855,6 +869,7 @@ void loop() {
         lastBrokenTryMs = now;
         if (expanderBegin() && expAllOff() && motorsBegin()) {
           Serial.println("Expander found: Dimer is ready");
+          faceRestart();                                         // the screen was without power too
           edgeCountL = edgeCountR = 0;
           bothEdgesSinceMs = 0;
           say(SND_HAPPY);

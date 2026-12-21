@@ -162,11 +162,18 @@ void faceBegin() {
 // clock pulse gets in (for example from a power dip), the screen reads every later byte shifted by a
 // bit and ignores it all. Each call sends one extra clock pulse and starts the screen again. After at
 // most 7 calls the bits line up again (one more would spoil it). Takes about a second, so the tracks must be stopped.
+void faceRestart();
 void faceShiftAndRestart() {
   SPI.beginTransaction(SPISettings(FACE_SPI_HZ, MSBFIRST, SPI_MODE0));
   digitalWrite(PIN_LCD_DC, LOW);
   SPI.transferBits(0, NULL, 1);
   SPI.endTransaction();
+  faceRestart();
+}
+
+// Starts the screen again, as after switching on. Needed when the screen lost its power while the
+// program kept running (power board switched off and on with the USB cable in). About a second.
+void faceRestart() {
   faceSendStartCommands();
   tft.sendCommand(cfg.faceInvert ? ST77XX_INVON : ST77XX_INVOFF);
   tft.setRotation(cfg.faceRotation);
