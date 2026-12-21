@@ -66,7 +66,9 @@ int faceStreak = 0;
 float personX = 0, personY = 0;   // where the person's face is in the picture, -1..1
 bool personNew = false, greeted = false;
 float followGain = 1.0, followLastX = 0;   // how long a push the tracks need for a turn; learned while following
-int followSide = 0, followSearches = 0;    // the side the person was last seen on, and search pushes since then
+float followDeadMs = 25, followLiveMs = 0; // start-up time of a push before anything moves (learned), and the turning part of the last push
+float followSeenX = 0;                     // where the person was at the last sighting (-1 left edge .. 1 right edge)
+int followSearches = 0;                    // search pushes since then
 unsigned long followStoppedMs = 0;         // when the last push ended
 
 // ---------- small helpers ----------
@@ -231,7 +233,7 @@ void startFollow() {
   if (greetMs == 0 || millis() - greetMs > 20000) { say(SND_HELLO); greetMs = millis(); }
   addEnergy(5);
   followLastX = 0;
-  followSide = personX > 0.1 ? 1 : personX < -0.1 ? -1 : 0;
+  followSeenX = personX;
   followSearches = 0;
   followStoppedMs = millis();
   goTo(FOLLOW);
@@ -470,8 +472,8 @@ void loop() {
                     visionFresh() ? "OK" : "OFF", v.fps, v.brightness, v.motion, v.ballSeen, visionFaceOk ? "ready" : "off",
                     (int)visionFaceMode, v.faceSeq, v.faceTookMs, old ? "(not looking)" : v.faceSeen ? "SEEN" : "not seen");
       if (v.faceSeen && !old) Serial.printf(" at x %.2f y %.2f, width %.0f %%", v.faceX, v.faceY, v.faceW * 100);
-      Serial.printf(" | person %s, follow %s (push x%.2f), state %s, tracks L %d R %d, edges %d %d\n", personHere() ? "here" : "no",
-                    followOn ? "on" : "off", followGain, stateNames[state], motorSpeedNow[0], motorSpeedNow[1], edgeL, edgeR);
+      Serial.printf(" | person %s, follow %s (push x%.2f + %.0f ms), state %s, tracks L %d R %d, edges %d %d\n", personHere() ? "here" : "no",
+                    followOn ? "on" : "off", followGain, followDeadMs, stateNames[state], motorSpeedNow[0], motorSpeedNow[1], edgeL, edgeR);
     }
     if (key == 'g') serialGray();                                       // the grey picture the face search uses
     if (key == 'F') { followOn = !followOn; if (!followOn && state == FOLLOW) startIdle(); Serial.printf("Follow me is %s\n", followOn ? "ON" : "off"); }
@@ -764,38 +766,57 @@ void loop() {
       int way = 0;                                             // which way to push now: 1 right, -1 left, 0 not at all
       long pushMs = 0;
       if (personNew) {
-        // Learn how long a push this floor needs. Went past the person: push less. Hardly moved: push more.
-        if (followLastX != 0) {
-          if (personX * followLastX < 0 && fabs(personX) > 0.12) followGain *= 0.6;
-          else if (personX * followLastX > 0 && fabs(personX) > 0.7 * fabs(followLastX)) followGain *= 1.3;
+        // Learn how long a push this floor needs, from how far the last one really turned Dimer:
+        // 1 = the person is now exactly in the middle, 2 = as far out on the other side, 0 = nothing moved.
+        // A push has two parts: a start-up time in which nothing moves yet (followDeadMs), and the time
+        // the tracks really turn (followGain). Each is learned from what it explains.
+        if (followLastX != 0 && now - followStoppedMs < 2000) {
+          float done = (followLastX - personX) / followLastX;
+          if (done < 0.15) followDeadMs = min(150.0f, followDeadMs + 15);    // nothing moved: starting takes longer
+          else {
+            if (done > 1.3 && followLiveMs < 25) followDeadMs = max(0.0f, followDeadMs - 10);
+            followGain *= constrain(0.8f / done, 0.7f, 1.3f);                // aim a little short of the middle
+          }
           followGain = constrain(followGain, 0.3, 3.0);
-          followLastX = 0;
         }
-        lookAt(personX, personY * 0.7);
+        followLastX = 0;
+        followSeenX = personX;
         followSearches = 0;
-        if (fabs(personX) > 0.1) followSide = personX > 0 ? 1 : -1;
+        lookAt(personX, personY * 0.7);
         if (fabs(personX) > 0.18) {                            // off to one side: turn that way
-          way = followSide;
-          pushMs = followGain * fabs(personX) * 300;
+          way = personX > 0 ? 1 : -1;
+          followLiveMs = followGain * fabs(personX) * 120;
+          pushMs = followDeadMs + followLiveMs;
           followLastX = personX;
           faceMood(MOOD_FOCUSED);
         } else faceMood(now - stateStartMs > 1500 ? MOOD_LOVE : MOOD_HAPPY);   // looking right at you
-      } else if (now - personMs > 1000 && now - followStoppedMs > 700) {
-        // No face for a moment. Dimer's view is narrow, so the person has probably stepped out of it.
-        // Something moving at one side: turn there. Otherwise look to the side where they were last seen.
+      } else if (now - personMs > 1500 && now - followStoppedMs > 1200) {
+        // No face for a moment. Mostly the person is still there and the search just missed them (they
+        // looked away, a hand was in front), so Dimer waits. Only when they were last seen near the side of
+        // the picture have they probably stepped out there: look that way, twice at most. If Dimer's own turn
+        // came just before, it may have turned too far: then it first looks back, and pushes less next time.
+        int side = followSeenX > 0 ? 1 : -1;
+        bool turnedFirst = followLastX != 0;
+        int plan[3] = { turnedFirst ? -side : side, side, turnedFirst ? side : 0 };
         bool calm = vis.frameMs > stillSinceMs + 700;          // the picture has settled since the last push
-        if (calm && vis.motion > 0.02 && fabs(vis.motionX) > 0.3) way = vis.motionX > 0 ? 1 : -1;
-        else if (followSide != 0 && followSearches < 4 && now - followStoppedMs > 1200) { way = followSide; followSearches++; }
+        if (fabs(followSeenX) > 0.35 && followSearches < 3 && plan[followSearches] != 0) {
+          if (turnedFirst && followSearches == 0) followGain = max(0.3f, followGain * 0.7f);
+          way = plan[followSearches++];
+        } else if (calm && vis.motion > 0.03 && fabs(vis.motionX) > 0.4) way = vis.motionX > 0 ? 1 : -1;   // someone moving at one side
         if (way) {
-          pushMs = followGain * 220;
+          pushMs = followDeadMs + followGain * 70;
           faceMood(MOOD_SURPRISED);
           lookAt(way, 0);
         }
       }
       if (way) {
-        driveSmooth(way * cfg.turnSpeed, -way * cfg.turnSpeed);
+        // Start at a good part of the turning speed at once. Creeping up from zero, the tracks first stick
+        // and then jump, and no push length fits.
+        int v = cfg.turnSpeed;
+        drive(way * (v * 6 / 10), -way * (v * 6 / 10));
+        driveSmooth(way * v, -way * v);
         phase = 1;
-        phaseEndMs = now + constrain(pushMs, 80L, 450L);
+        phaseEndMs = now + constrain(pushMs, 25L, 250L);
       }
       if (now - personMs > 8000) { say(SND_QUESTION); startIdle(); }           // lost you
       break;
