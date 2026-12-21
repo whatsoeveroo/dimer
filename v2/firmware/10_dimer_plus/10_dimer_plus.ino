@@ -66,6 +66,8 @@ int faceStreak = 0;
 float personX = 0, personY = 0;   // where the person's face is in the picture, -1..1
 bool personNew = false, greeted = false;
 float followGain = 1.0, followLastX = 0;   // how long a push the tracks need for a turn; learned while following
+int followSide = 0, followSearches = 0;    // the side the person was last seen on, and search pushes since then
+unsigned long followStoppedMs = 0;         // when the last push ended
 
 // ---------- small helpers ----------
 
@@ -224,6 +226,9 @@ void startFollow() {
   if (greetMs == 0 || millis() - greetMs > 20000) { say(SND_HELLO); greetMs = millis(); }
   addEnergy(5);
   followLastX = 0;
+  followSide = personX > 0.1 ? 1 : personX < -0.1 ? -1 : 0;
+  followSearches = 0;
+  followStoppedMs = millis();
   goTo(FOLLOW);
 }
 
@@ -322,6 +327,27 @@ void serialSnapshot() {
 }
 
 
+// Type g: sends the grey, upright picture that the face search looks at, as text. For testing the face
+// search on a PC with real pictures (tools/face). Only while Dimer stands still, because it holds up the loop.
+void serialGray() {
+  if (!visionFaceOk || motorsMoving() || followOn) { Serial.println("No grey picture: camera or face search off, or Dimer is moving or following"); return; }
+  visionGrayDump = 1;
+  for (int i = 0; i < 100 && visionGrayDump != 2; i++) delay(20);
+  if (visionGrayDump != 2) { visionGrayDump = 0; Serial.println("No grey picture: the camera sent nothing"); return; }
+  int w = visionGrayW, h = visionGrayH;
+  Serial.printf("GRAY_BEGIN %d %d\n", w, h);
+  unsigned char line[80];
+  size_t n = 0;
+  for (int i = 0; i < w * h; i += 57) {                    // 57 bytes make one line of 76 letters
+    if (mbedtls_base64_encode(line, sizeof(line), &n, visionGray + i, min(57, w * h - i)) != 0) break;
+    Serial.write(line, n);
+    Serial.println();
+    if ((i / 57) % 16 == 15) delay(1);
+  }
+  Serial.println("GRAY_END");
+  visionGrayDump = 0;
+}
+
 // ---------- setup ----------
 
 const char *resetReasonName() {           // why Dimer last started; "brownout" = the power dipped
@@ -398,7 +424,7 @@ void setup() {
   Serial.println("Still head: the servo stays plugged in, but its signal is held off");
   Serial.printf("Last start because of: %s\n", resetReasonName());
   Serial.println("Stay put is ON: Dimer does not drive by itself until it is switched off on the page");
-  Serial.println("Keys over USB: j = camera picture, v = what the camera sees, F = Follow me on/off, f = fix screen");
+  Serial.println("Keys over USB: j = camera picture, g = grey picture for the face search, v = what the camera sees, F = Follow me on/off, f = fix screen");
 
   if (!expOk) {                 // without the expander we cannot see edges, so never drive
     Serial.println("Expander not found. Dimer will not drive. Check the HEAD wires and the switch. Looking again every 2 s.");
@@ -434,12 +460,15 @@ void loop() {
     if (key == 'f') { motorsSleep(); faceShiftAndRestart(); Serial.println("Screen: one extra clock pulse and a restart"); }   // same as Fix screen
     if (key == 'v') {                                                   // what the camera sees right now
       VisionResult v = visionOk ? visionGet() : VisionResult{};
+      bool old = visionFaceMode == 0 || millis() - v.faceMs > 1500;      // no search running: the answer is an old one
       Serial.printf("Vision: camera %s, %d fps, light %d, motion %.3f, ball %d | face search %s, mode %d, %lu done, %d ms each, face %s",
                     visionFresh() ? "OK" : "OFF", v.fps, v.brightness, v.motion, v.ballSeen, visionFaceOk ? "ready" : "off",
-                    (int)visionFaceMode, v.faceSeq, v.faceTookMs, v.faceSeen ? "SEEN" : "not seen");
-      if (v.faceSeen) Serial.printf(" at x %.2f y %.2f, width %.0f %%", v.faceX, v.faceY, v.faceW * 100);
-      Serial.printf(" | person %s, follow %s, state %s\n", personHere() ? "here" : "no", followOn ? "on" : "off", stateNames[state]);
+                    (int)visionFaceMode, v.faceSeq, v.faceTookMs, old ? "(not looking)" : v.faceSeen ? "SEEN" : "not seen");
+      if (v.faceSeen && !old) Serial.printf(" at x %.2f y %.2f, width %.0f %%", v.faceX, v.faceY, v.faceW * 100);
+      Serial.printf(" | person %s, follow %s (push x%.2f), state %s, tracks L %d R %d, edges %d %d\n", personHere() ? "here" : "no",
+                    followOn ? "on" : "off", followGain, stateNames[state], motorSpeedNow[0], motorSpeedNow[1], edgeL, edgeR);
     }
+    if (key == 'g') serialGray();                                       // the grey picture the face search uses
     if (key == 'F') { followOn = !followOn; if (!followOn && state == FOLLOW) startIdle(); Serial.printf("Follow me is %s\n", followOn ? "ON" : "off"); }
   }
 
@@ -710,13 +739,15 @@ void loop() {
       if (stateTimeUp()) startIdle();
       break;
 
-    case FOLLOW:
+    case FOLLOW: {
       // Turn on the spot towards the person: a short push, stop, look again. Never drives forward.
       if (!followOn) { startIdle(); break; }
       if (phase == 1) {                                        // pushing: wait for it to end
-        if (timePassed(now, phaseEndMs)) { stopMotors(); phase = 0; }
+        if (timePassed(now, phaseEndMs)) { stopMotors(); phase = 0; followStoppedMs = now; }
         break;
       }
+      int way = 0;                                             // which way to push now: 1 right, -1 left, 0 not at all
+      long pushMs = 0;
       if (personNew) {
         // Learn how long a push this floor needs. Went past the person: push less. Hardly moved: push more.
         if (followLastX != 0) {
@@ -726,17 +757,34 @@ void loop() {
           followLastX = 0;
         }
         faceLook(personX, personY * 0.7);
-        if (fabs(personX) > 0.25) {                            // off to one side: turn that way
-          int way = personX > 0 ? 1 : -1;
-          driveSmooth(way * cfg.turnSpeed, -way * cfg.turnSpeed);
-          faceMood(MOOD_FOCUSED);
+        followSearches = 0;
+        if (fabs(personX) > 0.1) followSide = personX > 0 ? 1 : -1;
+        if (fabs(personX) > 0.18) {                            // off to one side: turn that way
+          way = followSide;
+          pushMs = followGain * fabs(personX) * 300;
           followLastX = personX;
-          phase = 1;
-          phaseEndMs = now + constrain((long)(followGain * fabs(personX) * 300), 80L, 450L);
+          faceMood(MOOD_FOCUSED);
         } else faceMood(now - stateStartMs > 1500 ? MOOD_LOVE : MOOD_HAPPY);   // looking right at you
+      } else if (now - personMs > 700 && now - followStoppedMs > 700) {
+        // No face for a moment. Dimer's view is narrow, so the person has probably stepped out of it.
+        // Something moving at one side: turn there. Otherwise look to the side where they were last seen.
+        bool calm = vis.frameMs > stillSinceMs + 700;          // the picture has settled since the last push
+        if (calm && vis.motion > 0.02 && fabs(vis.motionX) > 0.3) way = vis.motionX > 0 ? 1 : -1;
+        else if (followSide != 0 && followSearches < 4 && now - followStoppedMs > 900) { way = followSide; followSearches++; }
+        if (way) {
+          pushMs = followGain * 220;
+          faceMood(MOOD_SURPRISED);
+          faceLook(way, 0);
+        }
       }
-      if (now - personMs > 4000) { say(SND_QUESTION); startIdle(); }           // lost you
+      if (way) {
+        driveSmooth(way * cfg.turnSpeed, -way * cfg.turnSpeed);
+        phase = 1;
+        phaseEndMs = now + constrain(pushMs, 80L, 450L);
+      }
+      if (now - personMs > 8000) { say(SND_QUESTION); startIdle(); }           // lost you
       break;
+    }
 
     case REMOTE: {
       if (now - remoteLastMs > 600 && (remoteX != 0 || remoteY != 0)) {   // phone stopped sending: stop now

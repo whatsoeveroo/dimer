@@ -60,6 +60,9 @@ uint8_t *visionSmall = NULL;             // half-size copy of the picture (160 x
 uint8_t *visionGray = NULL;              // grey, upright picture for the face search
 FaceWork visionFaceWork = { NULL, NULL };
 #define VISION_FACE_MIN_PX 36            // smallest face searched for, in pixels of the 240 x 320 picture (about 1.5 m away)
+// For testing over USB (key g): 1 = please keep the next grey picture, 2 = it is ready and held, 0 = carry on.
+volatile int visionGrayDump = 0;
+int visionGrayW = 0, visionGrayH = 0;
 
 VisionResult visionGet() {
   VisionResult r;
@@ -218,7 +221,8 @@ void visionFaceSearch(int gw, int gh, int smallest, unsigned long shotMs) {
   int minFace = lastSize ? max(smallest, lastSize * 7 / 10) : smallest;
   FaceBox box[1];
   unsigned long t0 = millis();
-  int n = faceFind(visionGray, gw, gh, visionFaceWork, minFace, box, 1, 3);
+  // A new face must be found 3 times over (nearby spots and sizes). One that was just seen needs only 2.
+  int n = faceFind(visionGray, gw, gh, visionFaceWork, minFace, box, 1, lastSize ? 2 : 3);
   int took = (int)(millis() - t0);
   if (n > 0) { lastSize = box[0].size; misses = 0; }
   else if (++misses >= 2) lastSize = 0;
@@ -275,12 +279,20 @@ void visionTask(void *) {
     int mode = visionFaceMode, turn = visionTurn;
     bool search = visionFaceOk && small && mode > 0 && (mode >= 2 || millis() - lastFaceMs > 500);
     int w = fb->width, h = fb->height;
-    if (search) faceGrayUpright(fb->buf, w, h, turn, visionGray);
+    bool dump = visionFaceOk && small && visionGrayDump == 1;
+    if (search || dump) faceGrayUpright(fb->buf, w, h, turn, visionGray);
     esp_camera_fb_return(fb);
+    bool sideways = turn == 90 || turn == 270;
     if (search) {
-      bool sideways = turn == 90 || turn == 270;
       visionFaceSearch(sideways ? h : w, sideways ? w : h, big ? VISION_FACE_MIN_PX : FACE_WIN, shotMs);
       lastFaceMs = millis();
+    }
+    if (dump) {                                   // hold the grey picture until the USB side has sent it
+      visionGrayW = sideways ? h : w;
+      visionGrayH = sideways ? w : h;
+      visionGrayDump = 2;
+      for (int i = 0; i < 500 && visionGrayDump == 2; i++) vTaskDelay(20);   // at most 10 s
+      visionGrayDump = 0;
     }
     vTaskDelay(1);
   }
