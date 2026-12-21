@@ -86,6 +86,9 @@ unsigned long faceNextBlinkMs = 0, faceBlinkStartMs = 0, faceLastDrawMs = 0, fac
 bool faceBlinking = false, faceDoubleBlink = false;
 uint16_t faceEyeColor;
 bool faceSendAll = true;          // true = send every row next time (after start-up or text)
+// Most rows sent to the screen in one go. A full picture takes about 50 ms; while the tracks run, the brain
+// lowers this to 20 rows (13 ms), so the table-edge sensors are read more often.
+int faceRowsPerCall = 80;
 char faceTextLine1[28] = "", faceTextLine2[28] = "";
 
 void faceSetColor(int r, int g, int b) {
@@ -267,7 +270,10 @@ void faceSend() {
   static int lastY0 = 0, lastY1 = 79;
   static uint32_t lastHash = 0;
   static uint8_t row[160 * 2];
+  static bool dirty[80];            // rows that still have to go to the screen
+  static int cursor = 0;            // where the last call stopped
   uint16_t *pixels = faceCanvas.getBuffer();
+  if (!pixels) return;              // no memory for the picture: nothing to send
 
   int y0 = 80, y1 = -1;
   uint32_t hash = 2166136261u;
@@ -281,31 +287,37 @@ void faceSend() {
     }
     if (lit) { if (y < y0) y0 = y; y1 = y; }
   }
-  // Rolling refresh: every call also re-sends 2 more rows, so the whole screen is redrawn about
-  // every 1.3 s. A row scrambled by electrical noise (motors, loose wire) heals by itself.
-  static int sweepY = 0;
-  bool changed = faceSendAll || hash != lastHash;
-  int from = 80, to = -1;
-  if (changed) {
-    from = faceSendAll ? 0 : min(y0, lastY0);
-    to = faceSendAll ? 79 : max(y1, lastY1);
+  if (faceSendAll || hash != lastHash) {
+    int from = faceSendAll ? 0 : min(y0, lastY0);
+    int to = faceSendAll ? 79 : max(y1, lastY1);
+    for (int y = from; y <= to; y++) dirty[y] = true;
     lastHash = hash;
     faceSendAll = false;
     lastY0 = y1 >= 0 ? y0 : 80;
     lastY1 = y1;
   }
+  // Rolling refresh: every call also re-sends 2 more rows, so the whole screen is redrawn about
+  // every 1.3 s. A row scrambled by electrical noise (motors, loose wire) heals by itself.
+  static int sweepY = 0;
+  dirty[sweepY] = dirty[sweepY + 1] = true;
+  sweepY = (sweepY + 2) % 80;
 
+  // Send the waiting rows, at most faceRowsPerCall of them, going round from where the last call stopped
+  // (so every row gets its turn). The rest waits for the next call, 33 ms later.
+  int budget = constrain(faceRowsPerCall, 4, 80);
   tft.startWrite();
-  for (int y = 0; y < 80; y++) {
-    bool sweep = (y == sweepY || y == sweepY + 1);
-    if (!sweep && (y < from || y > to)) continue;
+  for (int i = 0; i < 80 && budget > 0; i++) {
+    int y = (cursor + i) % 80;
+    if (!dirty[y]) continue;
     const uint16_t *p = pixels + y * 160;
     for (int x = 0; x < 160; x++) { row[x * 2] = p[x] >> 8; row[x * 2 + 1] = p[x] & 0xFF; }
     tft.setAddrWindow(0, y, 160, 1);
     SPI.writeBytes(row, sizeof(row));
+    dirty[y] = false;
+    budget--;
+    if (budget == 0) cursor = (y + 1) % 80;
   }
   tft.endWrite();
-  sweepY = (sweepY + 2) % 80;
 }
 
 void faceUpdate() {

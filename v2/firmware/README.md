@@ -14,7 +14,7 @@ Arduino sketches for the XIAO ESP32S3 Sense. Start with the beginner guide
 | `07_microphone` | Sense board microphone, clap level | XIAO Sense only |
 | `08_camera` | Sense camera, live picture over Wi-Fi | XIAO Sense only |
 | `09_dimer_brain` | The simple robot: wander, avoid edges, react to lifting and claps, sleep | Everything |
-| `10_dimer_plus` | The full robot: camera vision on the second core, ball chasing, follows movement, clap commands, energy and sleep, phone control page over Wi-Fi, settings saved on the robot, wireless upload, greets a second Dimer | Everything |
+| `10_dimer_plus` | The full robot: camera vision on the second core, ball chasing, follows movement, finds faces and turns to follow a person ("Follow me" on the page), clap commands, energy and sleep, phone control page over Wi-Fi, settings saved on the robot, wireless upload, greets a second Dimer | Everything |
 
 Arduino IDE 2, board **esp32 > XIAO_ESP32S3** (esp32 core 3.x by Espressif), Tools > PSRAM > **OPI PSRAM**.
 Library: **Adafruit ST7735 and ST7789 Library** (with its dependencies). Everything else is in the esp32 core.

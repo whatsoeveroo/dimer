@@ -6,6 +6,7 @@
 #include <WiFi.h>
 #include <esp_now.h>
 #include "dimer_config.h"
+#include "store.h"
 
 enum FriendEvent { FE_BEACON = 0, FE_HELLO = 1, FE_DANCE = 2, FE_SCARED = 3 };
 
@@ -55,7 +56,9 @@ void friendsSend(uint8_t event, uint8_t mood, uint8_t state) {
   FriendMsg m = {};
   memcpy(m.magic, "DIMR", 4);
   m.event = event; m.mood = mood; m.state = state;
+  portENTER_CRITICAL(&cfgTextLock);
   strlcpy(m.name, cfg.name, sizeof(m.name));
+  portEXIT_CRITICAL(&cfgTextLock);
   esp_now_send(FRIEND_BROADCAST, (const uint8_t *)&m, sizeof(m));
 }
 

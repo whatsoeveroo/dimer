@@ -20,6 +20,7 @@ h2{font-size:13px;font-weight:400;color:var(--dim);text-transform:uppercase;lett
 .pad{padding:14px 16px}
 .camwrap{position:relative;width:100%;margin:0 auto;aspect-ratio:4/3;background:#000;overflow:hidden;border-radius:var(--r)}
 .camwrap.side{width:min(100%,300px);aspect-ratio:3/4}
+#facebox{position:absolute;display:none;border:2px solid var(--green);border-radius:10px;box-shadow:0 0 0 1px #0008;pointer-events:none;transition:all .15s}
 #cam{position:absolute;left:50%;top:50%;width:100%;height:100%;object-fit:cover;transform:translate(-50%,-50%)}.camwrap.side #cam{width:133.34%;height:75%}
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px}
 #stopbig{background:var(--red);color:#fff;font-weight:700;font-size:18px;padding:13px 30px;border-radius:99px}
@@ -50,7 +51,7 @@ details summary{list-style:none;padding:13px 16px;cursor:pointer;color:var(--blu
 </style></head><body>
 <header><div class="top"><h1 id="name">Dimer</h1><button id="stopbig" data-c="stop">STOP</button></div><div class="sub"><span class="chip" id="state">...</span><span class="chip" id="mood">...</span></div></header>
 <main>
-<section><div class="camwrap side" id="cambox"><img id="cam" alt="camera"></div><div class="camrow"><button class="tint" data-c="camturn">Turn picture</button></div><p class="note" id="camnote"></p></section>
+<section><div class="camwrap side" id="cambox"><img id="cam" alt="camera"><div id="facebox"></div></div><div class="camrow"><button class="tint" data-c="camturn">Turn picture</button></div><p class="note" id="camnote"></p></section>
 
 <section><h2>Drive</h2><div class="group pad"><div id="pad"><div id="knob"></div></div>
 <p class="note" style="text-align:center;margin:6px 0 0">Drag to drive. Stay put is on at every start; switch it off and Dimer drives around by itself.</p></div></section>
@@ -58,7 +59,8 @@ details summary{list-style:none;padding:13px 16px;cursor:pointer;color:var(--blu
 <section><h2>Behaviour</h2><div class="group">
 <div class="cell"><span>Stay put</span><button class="switch" id="stay" data-t="stay" aria-label="Stay put"></button></div>
 <div class="cell"><span>Chase the ball</span><button class="switch" id="chase" data-t="chase" aria-label="Chase ball"></button></div>
-</div></section>
+<div class="cell"><span>Follow me</span><button class="switch" id="follow" data-t="follow" aria-label="Follow me"></button></div>
+</div><p class="note">Follow me: Dimer looks for your face and turns on the spot to keep facing you. It works with Stay put on, and STOP switches it off. Sit in front of it, in good light, up to about 1.5 m away.</p></section>
 
 <section><h2>Do something</h2><div class="group pad"><div class="grid">
 <button class="tint" data-c="hello">Say hello</button><button class="tint" data-c="dance">Dance</button><button class="tint" data-c="sleep">Sleep</button>
@@ -94,7 +96,9 @@ document.querySelectorAll('button[data-c]').forEach(b=>b.onclick=()=>{
   cmd(b.dataset.c,b.dataset.a||0)});
 document.querySelectorAll('button[data-t]').forEach(b=>b.onclick=()=>cmd(b.dataset.t,b.classList.contains('on')?0:1));
 const cam=$('#cam');cam.src=`http://${location.hostname}:81/stream`;
-cam.onerror=()=>{$('#camnote').textContent='No camera picture (camera off or not found).'};
+cam.onerror=()=>{$('#camnote').textContent='No camera picture (camera off or not found).';   // ask again in a while
+  setTimeout(()=>{cam.src=`http://${location.hostname}:81/stream?t=${Date.now()}`},4000)};
+cam.onload=()=>{if($('#camnote').textContent.startsWith('No camera'))$('#camnote').textContent=''};
 // joystick
 const pad=$('#pad'),knob=$('#knob');let jx=0,jy=0,active=false,timer=null;
 function setKnob(x,y){knob.style.left=(50+x*36)+'%';knob.style.top=(50+y*36)+'%'}
@@ -129,11 +133,15 @@ async function poll(){try{const s=JSON.parse(await get('/api/status',3000));
   $('#state').textContent=s.state;$('#mood').textContent=s.mood;
   if(s.camturn!==undefined){$('#cambox').classList.toggle('side',s.camturn%180!==0);cam.style.transform=`translate(-50%,-50%) rotate(${s.camturn}deg)`}
   if(!s.driving)$('#camnote').textContent='Tracks are switched off after a fault. Restart Dimer to drive again.';
-  $('#chase').classList.toggle('on',!!s.chase);$('#stay').classList.toggle('on',!!s.stay);
+  $('#chase').classList.toggle('on',!!s.chase);$('#stay').classList.toggle('on',!!s.stay);$('#follow').classList.toggle('on',!!s.follow);
+  const fb=$('#facebox');if(s.face){fb.style.display='block';fb.style.left=((s.faceX*.5+.5-s.faceW/2)*100)+'%';fb.style.top=((s.faceY*.5+.5-s.faceH/2)*100)+'%';
+    fb.style.width=(s.faceW*100)+'%';fb.style.height=(s.faceH*100)+'%'}else fb.style.display='none';
   const e=v=>v?'<span class="edge-no">no table</span>':'<span class="edge-ok">table</span>';
   $('#stats').innerHTML=stat('Mood energy',s.energy+' %',s.energy/100)+stat('Edge left',e(s.edgeL))+stat('Edge right',e(s.edgeR))+
    stat('Loudness',s.loud,s.loud/20000)+stat('Room light',s.light,s.light/255)+stat('Movement seen',Math.round(s.motion*100)+' %',s.motion*3)+
    stat('Ball',s.ball?`seen, ${Math.round(s.ballSize*1000)/10} %`:'not seen')+
+   stat('Face',!s.cam?'no camera':s.face?'seen':s.look?'not seen':'not looking (busy)')+stat('Face search',s.faceMs?s.faceMs+' ms each':'-')+
+   stat('Voice',s.quiet?`resting ${s.quiet} s (too many sounds)`:'ready')+stat('Ears',s.ears?'listening':'resting a minute (too many claps)')+
    stat('Tracks',`L ${s.motL} / R ${s.motR}`)+stat('Friend',s.friend?`${s.friend} (${s.friendRssi} dBm)`:'none nearby')+
    stat('Camera',s.cam?s.fps+' fps':'off')+stat('Up time',Math.round(s.up/60)+' min')+stat('Last start',s.reset)+stat('Track faults',s.faults)+stat('Wi-Fi signal',s.rssi?s.rssi+' dBm'+(s.rssi>-67?' good':s.rssi>-75?' weak':' very weak'):'no home Wi-Fi')+stat('Address',s.ip)+stat('Build',s.build+' / '+s.part)+stat('Free memory',Math.round(s.heap/1024)+' KB');
 }catch(e){$('#state').textContent='offline'}setTimeout(poll,400)}

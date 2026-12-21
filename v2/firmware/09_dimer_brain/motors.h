@@ -32,12 +32,20 @@ unsigned long motorFaultMs = 0;
 #define MOTOR_MAX_FAULTS 5            // after this many: no more driving until Dimer restarts
 
 // Returns false if anything failed; the motor driver then stays asleep.
+// It can be called again later (the brain does, if the power board only answers after the start).
 bool motorsBegin() {
-  bool ok = ledcAttach(PIN_MOT_L_PWM, 20000, 8);   // 20 kHz, so the motors do not whine; 8 bits = 0-255
-  ok = ledcAttach(PIN_MOT_R_PWM, 20000, 8) && ok;
-  if (!ok) return false;
+  static bool attached = false;                    // the speed pins are set up only once
+  if (!attached) {
+    bool ok = ledcAttach(PIN_MOT_L_PWM, 20000, 8); // 20 kHz, so the motors do not whine; 8 bits = 0-255
+    ok = ledcAttach(PIN_MOT_R_PWM, 20000, 8) && ok;
+    if (!ok) return false;
+    attached = true;
+  }
   ledcWrite(PIN_MOT_L_PWM, 0);
   ledcWrite(PIN_MOT_R_PWM, 0);
+  motorSpeedNow[0] = motorSpeedNow[1] = 0;
+  motorTarget[0] = motorTarget[1] = 0;
+  motorsAsleep = true;
   return expAllOff();                              // asleep; motorSet() wakes it for each drive
 }
 

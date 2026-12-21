@@ -1,8 +1,11 @@
 // Dimer's eyes: the OV2640 camera on the XIAO Sense, looked at by the second processor core.
-// About 15 times a second the vision task takes a small picture (160 x 120) and works out:
+// About 15 times a second the vision task takes a picture and works out:
 //   brightness  how light the room is (0-255)
 //   motion      how much of the picture moved since the last one (0-1), and where (x, y: -1..1)
 //   ball        whether a ball of the chosen colour (cfg.ballHue) is in view, where, and how big
+//   face        whether a person's face is in view, where, and how big (see facefind.h)
+// The camera takes 320 x 240 pictures. The face search uses all of it; brightness, motion, the ball and
+// the phone's live view use a half-size copy (160 x 120), which is quick.
 // The robot's brain (the main loop, on the other core) reads the latest answers with visionGet().
 // When the phone page shows the live picture, the task also turns pictures into JPEG for it.
 #pragma once
@@ -10,6 +13,7 @@
 #include "esp_camera.h"
 #include "img_converters.h"
 #include "dimer_config.h"
+#include "facefind.h"
 
 struct VisionResult {
   unsigned long frameMs;   // when the picture was taken
@@ -18,6 +22,12 @@ struct VisionResult {
   bool ballSeen;
   float ballX, ballY, ballSize;   // ballSize = share of the picture the ball covers (0-1)
   int fps;
+  bool faceSeen;           // the newest face search found a face
+  float faceX, faceY;      // the middle of the face, -1..1 (left/top to right/bottom of the upright picture)
+  float faceW, faceH;      // its size, as a share of the picture's width and height
+  unsigned long faceMs;    // when the picture for the newest face search was taken
+  unsigned long faceSeq;   // counts the finished face searches (so the brain can tell a new answer from an old one)
+  int faceTookMs;          // how long one search takes
 };
 
 VisionResult visionLatest = {};
@@ -41,6 +51,15 @@ uint8_t visionPrevGrid[GW * GH * 3];
 volatile bool visionLearnBall = false;   // set true: the next picture teaches the ball colour
 volatile int visionLearnedHue = -1;      // the answer: hue of what was in the middle, or -2 if no colour found
 bool visionHavePrev = false;
+
+// Face search. The brain sets visionFaceMode: 0 = do not search, 1 = now and then (twice a second),
+// 2 = as often as possible (while following a person).
+volatile int visionFaceMode = 0;
+bool visionFaceOk = false;               // the memory for the face search is there
+uint8_t *visionSmall = NULL;             // half-size copy of the picture (160 x 120, same colour format)
+uint8_t *visionGray = NULL;              // grey, upright picture for the face search
+FaceWork visionFaceWork = { NULL, NULL };
+#define VISION_FACE_MIN_PX 36            // smallest face searched for, in pixels of the 240 x 320 picture (about 1.5 m away)
 
 VisionResult visionGet() {
   VisionResult r;
@@ -93,14 +112,14 @@ inline int visionHue(uint8_t hi, uint8_t lo) {
   return (h + 360) % 360;
 }
 
-void visionAnalyse(camera_fb_t *fb) {
-  const uint8_t *p = fb->buf;
+// p: a 160 x 120 picture in the camera's colour format (2 bytes per pixel).
+void visionAnalyse(const uint8_t *p) {
   VisionResult r = {};
   r.frameMs = millis();
 
   // Brightness and motion grid: the average colour of each 5 x 5 cell (from 9 of its pixels).
   uint32_t total = 0;
-  uint8_t grid[GW * GH * 3];
+  static uint8_t grid[GW * GH * 3];
   for (int gy = 0; gy < GH; gy++) {
     for (int gx = 0; gx < GW; gx++) {
       uint32_t sr = 0, sg = 0, sb = 0;
@@ -185,22 +204,63 @@ void visionAnalyse(camera_fb_t *fb) {
   r.fps = (int)fpsAvg;
 
   xSemaphoreTake(visionMutex, portMAX_DELAY);
+  r.faceSeen = visionLatest.faceSeen;  r.faceX = visionLatest.faceX;  r.faceY = visionLatest.faceY;   // the face
+  r.faceW = visionLatest.faceW;  r.faceH = visionLatest.faceH;  r.faceMs = visionLatest.faceMs;         // answers stay
+  r.faceSeq = visionLatest.faceSeq;  r.faceTookMs = visionLatest.faceTookMs;
   visionLatest = r;
   xSemaphoreGive(visionMutex);
 }
 
+// Looks for a face in visionGray (gw x gh, upright) and stores the answer. shotMs = when the picture was taken.
+void visionFaceSearch(int gw, int gh, int smallest, unsigned long shotMs) {
+  static int lastSize = 0, misses = 0;
+  // After a face was found, the next search skips much smaller faces: that makes following quicker.
+  int minFace = lastSize ? max(smallest, lastSize * 7 / 10) : smallest;
+  FaceBox box[1];
+  unsigned long t0 = millis();
+  int n = faceFind(visionGray, gw, gh, visionFaceWork, minFace, box, 1, 3);
+  int took = (int)(millis() - t0);
+  if (n > 0) { lastSize = box[0].size; misses = 0; }
+  else if (++misses >= 2) lastSize = 0;
+  xSemaphoreTake(visionMutex, portMAX_DELAY);
+  visionLatest.faceSeen = n > 0;
+  if (n > 0) {
+    visionLatest.faceX = (box[0].x + box[0].size * 0.5f) / gw * 2 - 1;
+    visionLatest.faceY = (box[0].y + box[0].size * 0.5f) / gh * 2 - 1;
+    visionLatest.faceW = (float)box[0].size / gw;
+    visionLatest.faceH = (float)box[0].size / gh;
+  }
+  visionLatest.faceMs = shotMs;
+  visionLatest.faceSeq++;
+  visionLatest.faceTookMs = took;
+  xSemaphoreGive(visionMutex);
+}
+
 void visionTask(void *) {
-  unsigned long lastJpegMs = 0;
+  unsigned long lastJpegMs = 0, lastFaceMs = 0;
   for (;;) {
     if (visionPaused) { vTaskDelay(100); continue; }
     camera_fb_t *fb = esp_camera_fb_get();
     if (!fb) { vTaskDelay(50); continue; }
-    if (fb->width == VIS_W && fb->height == VIS_H && fb->len >= VIS_W * VIS_H * 2) visionAnalyse(fb);
+    unsigned long shotMs = millis();
 
-    if (visionStreamClients > 0 && millis() - lastJpegMs > 80) {   // up to about 12 pictures a second
+    // The 160 x 120 picture for brightness, motion, the ball and the phone.
+    const uint8_t *small = NULL;
+    bool big = fb->width == VIS_W * 2 && fb->height == VIS_H * 2 && fb->len >= VIS_W * VIS_H * 8;
+    if (big && visionSmall) {                     // every second pixel of every second row
+      for (int y = 0; y < VIS_H; y++) {
+        const uint8_t *s = fb->buf + (size_t)y * 2 * (VIS_W * 2) * 2;
+        uint8_t *d = visionSmall + y * VIS_W * 2;
+        for (int x = 0; x < VIS_W; x++) { d[x * 2] = s[x * 4]; d[x * 2 + 1] = s[x * 4 + 1]; }
+      }
+      small = visionSmall;
+    } else if (fb->width == VIS_W && fb->height == VIS_H && fb->len >= VIS_W * VIS_H * 2) small = fb->buf;
+    if (small) visionAnalyse(small);
+
+    if (small && visionStreamClients > 0 && millis() - lastJpegMs > 80) {   // up to about 12 pictures a second
       uint8_t *jpg = NULL;
       size_t len = 0;
-      if (frame2jpg(fb, 70, &jpg, &len)) {
+      if (fmt2jpg((uint8_t *)small, VIS_W * VIS_H * 2, VIS_W, VIS_H, PIXFORMAT_RGB565, 70, &jpg, &len)) {
         xSemaphoreTake(visionJpegMutex, portMAX_DELAY);
         free(visionJpeg);
         visionJpeg = jpg;
@@ -210,15 +270,30 @@ void visionTask(void *) {
       }
       lastJpegMs = millis();
     }
+
+    // Face search: make the grey upright picture, give the camera its picture back, then search.
+    int mode = visionFaceMode, turn = visionTurn;
+    bool search = visionFaceOk && small && mode > 0 && (mode >= 2 || millis() - lastFaceMs > 500);
+    int w = fb->width, h = fb->height;
+    if (search) faceGrayUpright(fb->buf, w, h, turn, visionGray);
     esp_camera_fb_return(fb);
+    if (search) {
+      bool sideways = turn == 90 || turn == 270;
+      visionFaceSearch(sideways ? h : w, sideways ? w : h, big ? VISION_FACE_MIN_PX : FACE_WIN, shotMs);
+      lastFaceMs = millis();
+    }
     vTaskDelay(1);
   }
 }
 
-bool visionBegin() {
-  visionMutex = xSemaphoreCreateMutex();
-  visionJpegMutex = xSemaphoreCreateMutex();
-  if (!visionMutex || !visionJpegMutex || !psramFound()) return false;   // PSRAM: Tools > PSRAM > OPI PSRAM        // Tools > PSRAM > OPI PSRAM
+// Is the camera delivering pictures right now?
+bool visionFresh() {
+  if (!visionOk) return false;
+  unsigned long t = visionGet().frameMs;
+  return t != 0 && millis() - t < 2000;
+}
+
+esp_err_t visionCameraStart(framesize_t size) {
   camera_config_t c = {};
   // These pins are wired inside the XIAO ESP32S3 Sense; you never touch them.
   c.pin_pwdn = -1;  c.pin_reset = -1;  c.pin_xclk = 10;
@@ -230,13 +305,30 @@ bool visionBegin() {
   c.ledc_timer = LEDC_TIMER_3;            // keep clear of the timers the motors and servo use
   c.ledc_channel = LEDC_CHANNEL_7;
   c.pixel_format = PIXFORMAT_RGB565;      // raw colours, so we can look for the ball
-  c.frame_size = FRAMESIZE_QQVGA;         // 160 x 120: small and fast
+  c.frame_size = size;
   c.fb_count = 2;
   c.fb_location = CAMERA_FB_IN_PSRAM;
   c.grab_mode = CAMERA_GRAB_LATEST;
-  if (esp_camera_init(&c) != ESP_OK) return false;
+  return esp_camera_init(&c);
+}
+
+bool visionBegin() {
+  visionMutex = xSemaphoreCreateMutex();
+  visionJpegMutex = xSemaphoreCreateMutex();
+  if (!visionMutex || !visionJpegMutex || !psramFound()) return false;   // PSRAM: Tools > PSRAM > OPI PSRAM
+  // 320 x 240 for the face search. If that does not start (and the camera is there), the old 160 x 120.
+  visionSmall = (uint8_t *)ps_malloc(VIS_W * VIS_H * 2);
+  esp_err_t err = visionSmall ? visionCameraStart(FRAMESIZE_QVGA) : ESP_FAIL;
+  if (err != ESP_OK && err != ESP_ERR_NOT_FOUND && err != ESP_ERR_NOT_SUPPORTED) err = visionCameraStart(FRAMESIZE_QQVGA);
+  if (err != ESP_OK) return false;
   visionApplyOrientation();
   visionLoadTurn();
+  // Memory for the face search (about 460 KB of the 8 MB PSRAM). Without it everything else still works.
+  const int bw = VIS_W * 2, bh = VIS_H * 2;
+  visionGray = (uint8_t *)ps_malloc(bw * bh);
+  visionFaceWork.scaled = (uint8_t *)ps_malloc(bw * bh);
+  visionFaceWork.integral = (uint32_t *)ps_malloc((size_t)(bw + 1) * (bh + 1) * sizeof(uint32_t));
+  visionFaceOk = visionGray && visionFaceWork.scaled && visionFaceWork.integral;
   if (xTaskCreatePinnedToCore(visionTask, "vision", 8192, NULL, 1, NULL, 0) != pdPASS) {
     esp_camera_deinit();
     return false;

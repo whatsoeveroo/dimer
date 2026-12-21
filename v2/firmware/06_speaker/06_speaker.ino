@@ -15,7 +15,7 @@ void loop() {
   for (int s = 0; s < SND_COUNT; s++) {        // every sound listed in the sound.h tab
     Serial.print("Playing: ");
     Serial.println(soundNames[s]);
-    say((Sound)s);
+    say((Sound)s, true);                       // true = asked for: Dimer's own sounds have a limit, these do not
     delay(1800);
   }
   delay(2000);

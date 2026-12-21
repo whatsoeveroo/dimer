@@ -124,24 +124,36 @@ bool soundBegin() {
 }
 
 // asked = true: somebody tapped it on the phone page. Dimer's own sounds have limits, so nothing can make
-// it scream: at most one a second, and after 8 sounds in 30 s it stays quiet for a minute.
+// it scream: at most one a second, and after 12 sounds in 30 s it rests its voice for 20 s.
+#define SOUND_BURST 12
+unsigned long soundRecent[SOUND_BURST] = {0}, soundLastSaidMs = 0, soundQuietUntilMs = 0;
+int soundRecentAt = 0;
+bool soundQuiet = false;
+
+// How long the voice still rests, in ms (0 = not resting).
+unsigned long soundQuietLeftMs() {
+  if (!soundQuiet) return 0;
+  long left = (long)(soundQuietUntilMs - millis());
+  if (left <= 0) { soundQuiet = false; return 0; }
+  return (unsigned long)left;
+}
+
 void say(Sound s, bool asked = false) {
   if (soundQueue == NULL) return;   // the speaker did not start: stay quiet instead of crashing
-  static unsigned long recent[8] = {0}, lastMs = 0, quietUntil = 0;
-  static int at = 0;
   unsigned long now = millis();
   if (!asked) {
-    if ((long)(quietUntil - now) > 0) return;
-    if (lastMs != 0 && now - lastMs < 1000) return;
-    if (recent[at] != 0 && now - recent[at] < 30000) {
-      quietUntil = now + 60000;
-      memset(recent, 0, sizeof(recent));
-      Serial.println("Too many sounds: quiet for a minute");
+    if (soundQuietLeftMs() > 0) return;
+    if (soundLastSaidMs != 0 && now - soundLastSaidMs < 1000) return;
+    if (soundRecent[soundRecentAt] != 0 && now - soundRecent[soundRecentAt] < 30000) {
+      soundQuiet = true;
+      soundQuietUntilMs = now + 20000;
+      memset(soundRecent, 0, sizeof(soundRecent));
+      Serial.println("Too many sounds: resting the voice for 20 s");
       return;
     }
-    recent[at] = now;
-    at = (at + 1) % 8;
-    lastMs = now;
+    soundRecent[soundRecentAt] = now;
+    soundRecentAt = (soundRecentAt + 1) % SOUND_BURST;
+    soundLastSaidMs = now;
   }
   int v = s;
   // Count as "playing" from this moment, so the microphone ignores it from the very start.

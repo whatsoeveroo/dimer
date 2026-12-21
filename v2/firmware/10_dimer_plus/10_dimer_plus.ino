@@ -8,6 +8,7 @@
 //   - Wanders the table and never drives off it (edge sensors), backs away and turns from edges
 //   - Notices movement with the camera: its eyes follow you, and it turns to look
 //   - Chases a coloured ball (teach it the colour from the phone page), and is delighted when it gets there
+//   - Sees faces: its eyes find you and it says hello. With "Follow me" on, it turns on the spot to keep facing you
 //   - Hears claps: 1 clap = "yes?", 2 claps = dance, 3 claps = good night
 //   - Gets tired over time (energy), and sleeps when tired or when the room goes dark
 //   - Squeaks when picked up, and is happy when put back down
@@ -21,6 +22,7 @@
 #include "dimer_config.h"
 #include "build_label.h"
 #include "esp_ota_ops.h"
+#include "esp_sleep.h"
 #include "mbedtls/base64.h"
 #include "store.h"
 #include "expander.h"
@@ -35,10 +37,10 @@ static_assert(FACE_RES_PIN == -1, "the servo is still on D2 in this build: the s
 #include "friends.h"
 
 enum State { IDLE, WANDER, EDGE_BACK, EDGE_TURN, STUCK, LIFTED, NOTICE, SLEEP, CURIOUS, CHASE, SEARCH,
-             CAUGHT, DANCE, FRIEND, REMOTE, TEST, BROKEN };
+             CAUGHT, DANCE, FRIEND, REMOTE, TEST, BROKEN, FOLLOW };
 const char *stateNames[] = { "idle", "wander", "edge: backing up", "edge: turning", "stuck", "lifted", "notice",
                              "sleep", "curious", "chase", "search", "caught ball", "dance", "friend", "remote",
-                             "test", "broken" };
+                             "test", "broken", "following you" };
 
 State state = IDLE;
 unsigned long stateStartMs = 0, stateLengthMs = 0;
@@ -57,6 +59,13 @@ bool driveBlocked = false;        // after Stop: ignore the joystick until it ha
 unsigned long stopMs = 0;
 bool edgeL = false, edgeR = false;
 int lastLoud = 0;
+// Faces. A "person" counts once two face searches in a row found a face (one alone may be a mistake).
+bool followOn = false;            // "Follow me" on the page: turn on the spot to keep facing the person
+unsigned long lastFaceSeq = 0, personMs = 0, greetMs = 0, clapsOffUntilMs = 0, lastBrokenTryMs = 0;
+int faceStreak = 0;
+float personX = 0, personY = 0;   // where the person's face is in the picture, -1..1
+bool personNew = false, greeted = false;
+float followGain = 1.0, followLastX = 0;   // how long a push the tracks need for a turn; learned while following
 
 // ---------- small helpers ----------
 
@@ -83,12 +92,14 @@ void wanderStep(unsigned long now);
 
 bool roaming() { return !stayOn; }      // free mode: "Stay put" is off
 
+bool personHere() { return personMs != 0 && millis() - personMs < 1500; }
+
 void startIdle() {
   stopMotors();
-  faceMood(MOOD_NORMAL);
-  faceLook(0, 0);
+  if (personHere()) faceMood(MOOD_HAPPY);          // somebody is there: keep looking at them
+  else { faceMood(MOOD_NORMAL); faceLook(0, 0); }
   if (timePassed(millis(), manualTiltUntil)) tiltTo(0);
-  if (roaming()) goTo(IDLE, random(500, 1600));    // free mode: only a short look around
+  if (roaming()) goTo(IDLE, followOn ? random(1500, 2500) : random(500, 1600));    // free mode: only a short look around
   else goTo(IDLE, random(1500, 5000));
 }
 
@@ -103,15 +114,18 @@ void startWander() {
 // One stretch of a walk: mostly a curve, now and then a quick turn on the spot.
 void wanderStep(unsigned long now) {
   int speed = cfg.driveSpeed * (0.85 + 0.15 * energy / 100);   // tired = a little slower
-  if (phase > 0 && random(5) == 0) {
+  if (cfg.driveSpeed == 0) {                                   // drive speed 0 means: do not walk at all
+    stopMotors();
+    phaseEndMs = now + 1000;
+  } else if (phase > 0 && random(5) == 0) {
     int way = random(2) ? 1 : -1;
     driveSmooth(way * cfg.turnSpeed, -way * cfg.turnSpeed);
     faceLook(way, 0);
     phaseEndMs = now + random(250, 700);
   } else {
-    int curve = random(-50, 51);
+    int curve = random(-50, 51) * min(speed, 150) / 150;        // a slow walk gets a gentle curve
     driveSmooth(speed + curve, speed - curve);
-    faceLook(curve / 50.0, 0.2);
+    faceLook(constrain(curve / 50.0, -1.0, 1.0), 0.2);
     phaseEndMs = now + random(900, 2500);
   }
   phase++;
@@ -204,6 +218,15 @@ void startFriend() {
   goTo(FRIEND, 3000);
 }
 
+void startFollow() {
+  stopMotors();
+  faceMood(MOOD_HAPPY);
+  if (greetMs == 0 || millis() - greetMs > 20000) { say(SND_HELLO); greetMs = millis(); }
+  addEnergy(5);
+  followLastX = 0;
+  goTo(FOLLOW);
+}
+
 void startRemote() {
   if (state != REMOTE) { faceMood(MOOD_FOCUSED); goTo(REMOTE); }
 }
@@ -235,7 +258,8 @@ void handleCommand(const NetCommand &c) {
   else if (n == "wake") { if (state == SLEEP) wakeUp(); }
   else if (n == "chase") { chaseOn = c.a != 0; }
   else if (n == "stay") { stayOn = c.a != 0; if (state != BROKEN && !busySafety() && (stayOn || state == IDLE)) startIdle(); }
-  else if (n == "stop") { driveBlocked = true; stopMs = millis(); motorsSleep(); soundHush(); remoteX = remoteY = 0; stayOn = true; if (state != BROKEN) startIdle(); }   // stays put until "stay" is switched off
+  else if (n == "follow") { followOn = c.a != 0; if (!followOn && state == FOLLOW) startIdle(); }
+  else if (n == "stop") { driveBlocked = true; stopMs = millis(); motorsSleep(); soundHush(); remoteX = remoteY = 0; stayOn = true; followOn = false; if (state != BROKEN) startIdle(); }   // stays put until "stay" is switched off
   else if (n == "fixscreen") { if (state != BROKEN) startIdle(); motorsSleep(); faceShiftAndRestart(); }
   else if (n == "camturn") { visionSetTurn(visionTurn + 90); }
   else if (n == "learnball") { visionLearnedHue = -1; visionLearnBall = true; }
@@ -312,6 +336,8 @@ const char *resetReasonName() {           // why Dimer last started; "brownout" 
   }
 }
 bool loopWatched = false;
+RTC_NOINIT_ATTR uint32_t dipMagic;        // these two keep their value over a restart (not over switching off)
+RTC_NOINIT_ATTR uint32_t dipCount;
 
 void setup() {
   // First of all, before anything slow: every output of the expander off, motor driver asleep. After a
@@ -320,6 +346,10 @@ void setup() {
   tiltBegin();                  // first of all: keep the servo wire quiet
   Serial.begin(115200);
   randomSeed(esp_random());
+  // Count starts that came from a power dip ("brownout"). The count lives in a corner of memory that
+  // survives a restart, but not switching off.
+  if (dipMagic != 0xD1AE2026 || esp_reset_reason() == ESP_RST_POWERON) { dipMagic = 0xD1AE2026; dipCount = 0; }
+  if (esp_reset_reason() == ESP_RST_BROWNOUT) dipCount++;
   storeLoad();                  // settings saved from the phone, if any
   netCheckLoadedSettings();     // ...and none of them out of range
   // The expander first: if only the XIAO restarted, its pins may still say "drive". This sets
@@ -328,13 +358,26 @@ void setup() {
   netOnOtaStart = []() { motorsSleep(); if (loopWatched) { disableLoopWDT(); loopWatched = false; } };   // a wireless upload stops the tracks straight away
 
   faceBegin();
-  faceShowText("Dimer waking up...", "", 20000);
+  // The power dipped at 3 starts in a row (each within half a minute): most likely an empty battery. Starting
+  // again and again only makes it worse, so say so and sleep until Dimer is switched off and on.
+  if (dipCount >= 3) {
+    dipCount = 0;
+    Serial.println("Power dipped at 3 starts in a row: battery empty? Sleeping until switched off and on.");
+    faceShowText("Battery empty?", "Charge me, then off/on", 600000);
+    faceUpdate();
+    delay(200);
+    esp_deep_sleep_start();
+  }
+  char waking[28];
+  snprintf(waking, sizeof(waking), "%s waking up...", cfg.name);
+  faceShowText(waking, "", 20000);
   faceUpdate();
   micMuteCheck = []() { return soundRecentlyPlayed(); };   // never hear Dimer's own voice as a clap
   micOk = micBegin();           // microphone first: it needs I2S unit 0
   soundOk = soundBegin();
   if (expOk) expOk = motorsBegin();
   bool camOk = visionBegin();
+  if (camOk && !visionFaceOk) Serial.println("Face search off: not enough memory for it");
   if (!camOk) Serial.println("Camera off: check Tools > PSRAM > OPI PSRAM and the camera board.");
   netBegin();
   friendsBegin();
@@ -355,9 +398,10 @@ void setup() {
   Serial.println("Still head: the servo stays plugged in, but its signal is held off");
   Serial.printf("Last start because of: %s\n", resetReasonName());
   Serial.println("Stay put is ON: Dimer does not drive by itself until it is switched off on the page");
+  Serial.println("Keys over USB: j = camera picture, v = what the camera sees, F = Follow me on/off, f = fix screen");
 
   if (!expOk) {                 // without the expander we cannot see edges, so never drive
-    Serial.println("Expander not found. Dimer will not drive. Check the HEAD wires and the switch.");
+    Serial.println("Expander not found. Dimer will not drive. Check the HEAD wires and the switch. Looking again every 2 s.");
     faceMood(MOOD_DIZZY);
     say(SND_SCARED);
     goTo(BROKEN);
@@ -388,6 +432,15 @@ void loop() {
     int key = Serial.read();
     if (key == 'j') serialSnapshot();
     if (key == 'f') { motorsSleep(); faceShiftAndRestart(); Serial.println("Screen: one extra clock pulse and a restart"); }   // same as Fix screen
+    if (key == 'v') {                                                   // what the camera sees right now
+      VisionResult v = visionOk ? visionGet() : VisionResult{};
+      Serial.printf("Vision: camera %s, %d fps, light %d, motion %.3f, ball %d | face search %s, mode %d, %lu done, %d ms each, face %s",
+                    visionFresh() ? "OK" : "OFF", v.fps, v.brightness, v.motion, v.ballSeen, visionFaceOk ? "ready" : "off",
+                    (int)visionFaceMode, v.faceSeq, v.faceTookMs, v.faceSeen ? "SEEN" : "not seen");
+      if (v.faceSeen) Serial.printf(" at x %.2f y %.2f, width %.0f %%", v.faceX, v.faceY, v.faceW * 100);
+      Serial.printf(" | person %s, follow %s, state %s\n", personHere() ? "here" : "no", followOn ? "on" : "off", stateNames[state]);
+    }
+    if (key == 'F') { followOn = !followOn; if (!followOn && state == FOLLOW) startIdle(); Serial.printf("Follow me is %s\n", followOn ? "ON" : "off"); }
   }
 
   NetCommand cmdIn;
@@ -405,6 +458,24 @@ void loop() {
   }
   if (motorsMoving()) stillSinceMs = now;
   bool visionSteady = vis.frameMs > stillSinceMs + 300;   // picture taken while Dimer was still
+  if (dipCount && now > 30000) dipCount = 0;              // half a minute without a power dip: all is well
+
+  // Faces. Only pictures taken while Dimer stood still count (a moving picture is blurred).
+  bool lookForFace = visionOk && (state == IDLE || state == FOLLOW || state == NOTICE || state == BROKEN);
+  visionFaceMode = !lookForFace ? 0 : (followOn || state == FOLLOW) ? 2 : 1;
+  personNew = false;
+  if (vis.faceSeq != lastFaceSeq) {
+    lastFaceSeq = vis.faceSeq;
+    bool fresh = millis() - vis.faceMs < 1500;
+    if (!vis.faceSeen || !fresh) faceStreak = 0;
+    else if ((long)(vis.faceMs - stillSinceMs) > 150) {
+      faceStreak++;
+      // The first sighting needs two searches in a row. Someone seen a moment ago is trusted at once.
+      if (faceStreak >= 2 || (personMs != 0 && now - personMs < 3000)) {
+        personMs = now; personX = vis.faceX; personY = vis.faceY; personNew = true;
+      }
+    }
+  }
 
   // 1) Safety: edge sensors (two readings in a row; losing the chip counts at once).
   if (state != BROKEN) {
@@ -428,7 +499,8 @@ void loop() {
     } else bothEdgesSinceMs = 0;
 
     bool movingForward = state == WANDER || state == EDGE_TURN || state == CHASE || state == SEARCH ||
-                         state == CURIOUS || (state == DANCE && !stayOn) || state == FRIEND;
+                         state == CURIOUS || (state == DANCE && !stayOn) || state == FRIEND ||
+                         (state == FOLLOW && phase == 1);       // following: only while it is turning
     if (movingForward && (edgeL || edgeR)) startEdge(edgeL, edgeR);
   }
 
@@ -438,16 +510,19 @@ void loop() {
   int claps = micOk ? micTakeClaps() : 0;
   if (claps == 1 && motorsMoving()) claps = 0;      // a bump or motor noise: only 2 or 3 claps count while driving
   // Steady noise looks like clapping. At most one reaction in 4 s, and after 6 in a minute no more
-  // clap reactions until the next start.
+  // clap reactions for a minute.
   static unsigned long clapTimes[6] = {0}, lastClapMs = 0;
   static int clapAt = 0;
-  static bool clapsOff = false;
+  bool clapsOff = clapsOffUntilMs != 0 && !timePassed(now, clapsOffUntilMs);
+  if (!clapsOff) clapsOffUntilMs = 0;
   if (clapsOff || (lastClapMs != 0 && now - lastClapMs < 4000)) claps = 0;
   if (claps > 0) {
     if (clapTimes[clapAt] != 0 && now - clapTimes[clapAt] < 60000) {
-      clapsOff = true;
+      clapsOffUntilMs = now + 60000;
+      if (clapsOffUntilMs == 0) clapsOffUntilMs = 1;
+      memset(clapTimes, 0, sizeof(clapTimes));
       claps = 0;
-      Serial.println("Too noisy: claps are ignored until the next start");
+      Serial.println("Too noisy: claps are ignored for a minute");
     } else { clapTimes[clapAt] = lastClapMs = now; clapAt = (clapAt + 1) % 6; }
   }
   if (claps > 0 && state != BROKEN && !busySafety()) {
@@ -500,7 +575,16 @@ void loop() {
     case IDLE: {
       bool canMove = !stayOn;
       if (chaseOn && canMove && vis.ballSeen && timePassed(now, chaseCooldownUntil)) { startChase(); break; }
-      if (visionSteady && vis.motion > 0.015) {                 // something moved: look at it
+      if (personHere()) {                                       // a face: look at it, and say hello
+        faceLook(personX, personY * 0.7);
+        nextGlanceMs = now + 1200;
+        if (followOn) { startFollow(); break; }
+        if (!greeted) {
+          greeted = true;
+          faceMood(MOOD_HAPPY);
+          if (greetMs == 0 || now - greetMs > 30000) { say(SND_HELLO); greetMs = now; }
+        }
+      } else if (visionSteady && vis.motion > 0.015) {          // something moved: look at it
         faceLook(vis.motionX, vis.motionY * 0.7);
         nextGlanceMs = now + 1500;
         if (vis.motionY < -0.4 && timePassed(now, manualTiltUntil)) tiltTo(18, 40);   // movement up high: a person?
@@ -515,6 +599,7 @@ void loop() {
         if (random(5) == 0 && timePassed(now, manualTiltUntil)) tiltTo(random(0, 15), 30);
         nextGlanceMs = now + random(800, 2500);
       }
+      if (greeted && !personHere() && now - personMs > 4000) { greeted = false; faceMood(MOOD_NORMAL); }   // they left
       if (energy < 10) { startSleep(false); break; }
       if (darkSinceMs && now - darkSinceMs > 5000) { startSleep(true); break; }
       if (stateTimeUp()) {
@@ -578,7 +663,7 @@ void loop() {
         turnDirection = lastBallX >= 0 ? 1 : -1;
         faceMood(MOOD_NORMAL);
         goTo(SEARCH, 3000);
-      }
+      } else if (now - lastBallMs > 250) stopMotors();          // ball gone, or the camera stalled: wait, do not drive on blind
       break;
 
     case SEARCH:                                               // spin slowly where the ball was last seen
@@ -625,6 +710,34 @@ void loop() {
       if (stateTimeUp()) startIdle();
       break;
 
+    case FOLLOW:
+      // Turn on the spot towards the person: a short push, stop, look again. Never drives forward.
+      if (!followOn) { startIdle(); break; }
+      if (phase == 1) {                                        // pushing: wait for it to end
+        if (timePassed(now, phaseEndMs)) { stopMotors(); phase = 0; }
+        break;
+      }
+      if (personNew) {
+        // Learn how long a push this floor needs. Went past the person: push less. Hardly moved: push more.
+        if (followLastX != 0) {
+          if (personX * followLastX < 0 && fabs(personX) > 0.12) followGain *= 0.6;
+          else if (personX * followLastX > 0 && fabs(personX) > 0.7 * fabs(followLastX)) followGain *= 1.3;
+          followGain = constrain(followGain, 0.3, 3.0);
+          followLastX = 0;
+        }
+        faceLook(personX, personY * 0.7);
+        if (fabs(personX) > 0.25) {                            // off to one side: turn that way
+          int way = personX > 0 ? 1 : -1;
+          driveSmooth(way * cfg.turnSpeed, -way * cfg.turnSpeed);
+          faceMood(MOOD_FOCUSED);
+          followLastX = personX;
+          phase = 1;
+          phaseEndMs = now + constrain((long)(followGain * fabs(personX) * 300), 80L, 450L);
+        } else faceMood(now - stateStartMs > 1500 ? MOOD_LOVE : MOOD_HAPPY);   // looking right at you
+      }
+      if (now - personMs > 4000) { say(SND_QUESTION); startIdle(); }           // lost you
+      break;
+
     case REMOTE: {
       if (now - remoteLastMs > 600 && (remoteX != 0 || remoteY != 0)) {   // phone stopped sending: stop now
         remoteX = remoteY = 0;
@@ -632,7 +745,7 @@ void loop() {
       }
       int l = (remoteY + remoteX * 0.7) * 255;
       int r = (remoteY - remoteX * 0.7) * 255;
-      if ((edgeL || edgeR) && l + r > 0) {                     // never forward into an edge
+      if ((edgeL || edgeR) && (l > 0 || r > 0)) {              // at an edge: only straight or curved backwards
         if (motorsMoving()) { say(SND_SCARED); faceMood(MOOD_SCARED); }
         l = r = 0;
         stopMotors();
@@ -687,34 +800,52 @@ void loop() {
       break;
 
     case BROKEN:
+      // The power board did not answer at the start. Ask again every 2 s: if it was only switched on
+      // late (or a wire was put back), Dimer comes to life without a restart.
+      if (now - lastBrokenTryMs > 2000) {
+        lastBrokenTryMs = now;
+        if (expanderBegin() && expAllOff() && motorsBegin()) {
+          Serial.println("Expander found: Dimer is ready");
+          edgeCountL = edgeCountR = 0;
+          bothEdgesSinceMs = 0;
+          say(SND_HAPPY);
+          faceMood(MOOD_HAPPY);
+          goTo(NOTICE, 1500);
+        }
+      }
       break;
   }
 
   // 7) Last safety check, after every decision above: with an edge under either sensor, the
   //    only movement allowed is backing straight away from it.
   if ((edgeL || edgeR) && state != BROKEN) {
-    bool backingAway = state == EDGE_BACK && motorTarget[0] <= 0 && motorTarget[1] <= 0;
+    // (by itself in EDGE_BACK, or with the joystick pulled back)
+    bool backingAway = (state == EDGE_BACK || state == REMOTE) && motorTarget[0] <= 0 && motorTarget[1] <= 0;
     if (!backingAway && (motorsMoving() || motorTarget[0] != 0 || motorTarget[1] != 0)) stopMotors();
   }
 
   // 8) Tracks, face, head.
   motorsUpdate();
+  faceRowsPerCall = motorsMoving() ? 20 : 80;      // driving: short screen updates, so the edges are checked more often
   faceUpdate();
 
   // 9) Tell the phone page what is going on (5 times a second).
   if (now - lastStatusMs > 200) {
     lastStatusMs = now;
-    char j[700];
-    snprintf(j, sizeof(j),
+    static char j[1000];
+    int len = snprintf(j, sizeof(j),
       "{\"state\":\"%s\",\"mood\":\"%s\",\"energy\":%d,\"edgeL\":%d,\"edgeR\":%d,\"loud\":%d,"
       "\"light\":%d,\"motion\":%.3f,\"ball\":%d,\"ballX\":%.2f,\"ballSize\":%.3f,"
       "\"motL\":%d,\"motR\":%d,\"friend\":\"%s\",\"friendRssi\":%d,\"cam\":%d,\"fps\":%d,"
+      "\"face\":%d,\"faceX\":%.2f,\"faceY\":%.2f,\"faceW\":%.2f,\"faceH\":%.2f,\"faceMs\":%d,\"look\":%d,\"follow\":%d,\"quiet\":%d,\"ears\":%d,"
       "\"chase\":%d,\"stay\":%d,\"driving\":%d,\"build\":\"%s\",\"part\":\"%s\",\"up\":%lu,\"heap\":%u,\"reset\":\"%s\",\"faults\":%d,\"camturn\":%d,\"rssi\":%d,\"channel\":%d,\"ip\":\"%s\"}",
       stateNames[state], moodNames[faceMoodNow], (int)energy, edgeL, edgeR, lastLoud,
       vis.brightness, vis.motion, vis.ballSeen, vis.ballX, vis.ballSize,
-      motorSpeedNow[0], motorSpeedNow[1], friendNearby() ? friendName : "", (int)friendRssi, visionOk, vis.fps,
+      motorSpeedNow[0], motorSpeedNow[1], friendNearby() ? friendName : "", (int)friendRssi, visionFresh(), vis.fps,
+      vis.faceSeen && visionFaceMode > 0 && millis() - vis.faceMs < 1500, vis.faceX, vis.faceY, vis.faceW, vis.faceH, vis.faceTookMs,
+      (int)visionFaceMode, followOn, (int)((soundQuietLeftMs() + 999) / 1000), clapsOffUntilMs == 0,
       chaseOn, stayOn, !motorsLocked, BUILD_LABEL, esp_ota_get_running_partition()->label, now / 1000, (unsigned)ESP.getFreeHeap(), resetReasonName(), motorFaults, visionTurn, WiFi.status() == WL_CONNECTED ? (int)WiFi.RSSI() : 0, (int)WiFi.channel(), netIp().c_str());
-    netSetStatus(j);
+    if (len > 0 && len < (int)sizeof(j)) netSetStatus(j);     // never a cut-off (broken) status
   }
   delay(5);
 }

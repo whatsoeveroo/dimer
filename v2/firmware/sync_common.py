@@ -18,7 +18,8 @@ NEEDS = {
     "09_dimer_brain": ["dimer_v2_pins.h", *CFG, "expander.h", "motors.h",
                        "tilt.h", "face.h", "sound.h", "mic.h"],
     "10_dimer_plus": ["dimer_v2_pins.h", *CFG, "expander.h", "motors.h", "tilt.h", "face.h",
-                      "sound.h", "mic.h", "vision.h", "store.h", "friends.h", "net.h", "webpage.h"],
+                      "sound.h", "mic.h", "vision.h", "facefind.h", "facedata.h", "store.h", "friends.h", "net.h",
+                      "webpage.h"],
 }
 # dimer_settings.h holds the numbers you tuned for your robot, so an existing copy is never
 # overwritten. New settings get their default from dimer_config.h, so an old file keeps working.

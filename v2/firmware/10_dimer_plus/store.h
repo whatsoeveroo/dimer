@@ -7,6 +7,10 @@
 Preferences storePrefs;
 const DimerConfig storeDefaults = cfg;   // the values from dimer_settings.h, before anything is loaded
 
+// The web page changes the texts in cfg (name, Wi-Fi) from its own task. This lock keeps a save, or a
+// hello to the other Dimer, from reading a text while it is half written.
+portMUX_TYPE cfgTextLock = portMUX_INITIALIZER_UNLOCKED;
+
 #define STORE_VERSION 4   // raise this by 1 whenever DimerConfig changes
 
 void storeLoad() {
@@ -19,8 +23,12 @@ void storeLoad() {
 }
 
 void storeSave() {
+  static DimerConfig copy;
+  portENTER_CRITICAL(&cfgTextLock);
+  copy = cfg;
+  portEXIT_CRITICAL(&cfgTextLock);
   storePrefs.begin("dimer", false);
-  storePrefs.putBytes("cfg", &cfg, sizeof(DimerConfig));
+  storePrefs.putBytes("cfg", &copy, sizeof(DimerConfig));
   storePrefs.putUChar("ver", STORE_VERSION);
   storePrefs.end();
 }

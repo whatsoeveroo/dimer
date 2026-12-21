@@ -36,7 +36,7 @@ char netApName[24] = "Dimer";
 volatile bool netOtaActive = false;
 
 // The brain fills this in every loop; the page reads it as JSON.
-char netStatusJson[700] = "{}";
+char netStatusJson[1000] = "{}";
 portMUX_TYPE netStatusLock = portMUX_INITIALIZER_UNLOCKED;
 void netSetStatus(const char *json) {
   portENTER_CRITICAL(&netStatusLock);
@@ -99,7 +99,7 @@ esp_err_t netStatus(httpd_req_t *req) {
 esp_err_t netCmd(httpd_req_t *req) {
   NetCommand c = {};
   char v[16];
-  if (!netQuery(req, "c", c.name, sizeof(c.name))) return netSendJson(req, "{\"ok\":false}");
+  if (!netQuery(req, "c", c.name, sizeof(c.name)) || !netCommands) return netSendJson(req, "{\"ok\":false}");
   if (!strcmp(c.name, "stop")) { netStopAsked = true; return netSendJson(req, "{\"ok\":true}"); }
   if (!strcmp(c.name, "setting")) return netSendJson(req, "{\"ok\":false}");   // internal only
   if (netQuery(req, "a", v, sizeof(v))) c.a = atof(v);
@@ -146,6 +146,7 @@ bool netSettingValid(int i, float v) {
   const NetSetting &s = netSettings[i];
   if (!isfinite(v) || v < s.lo || v > s.hi) return false;
   if (s.kind == 'i' && v != (float)(int)v) return false;
+  if (!strcmp(s.key, "faceRotation") && v != 1 && v != 3) return false;   // the screen is wide: only 1 and 3 fit
   if (!strcmp(s.key, "tiltDirection") && v == 0) return false;   // must be 1 or -1
   return true;
 }
@@ -198,7 +199,10 @@ esp_err_t netConfigSet(httpd_req_t *req) {
       if (!strcmp(s.key, "name"))         // the name shows on the page and goes to the other Dimer
         for (char *p = v; *p; p++)
           if (!isalnum((unsigned char)*p) && *p != ' ' && *p != '-' && *p != '_') *p = '_';
+      if (!strcmp(s.key, "name") && !v[0]) return netSendJson(req, "{\"ok\":false}");   // a name is needed
+      portENTER_CRITICAL(&cfgTextLock);   // so a save or a hello to the other Dimer never sees half a text
       strlcpy((char *)s.ptr, v, s.maxLen);
+      portEXIT_CRITICAL(&cfgTextLock);
       return netSendJson(req, "{\"ok\":true}");
     }
     char *end;
@@ -208,20 +212,22 @@ esp_err_t netConfigSet(httpd_req_t *req) {
     strlcpy(c.name, "setting", sizeof(c.name));
     c.a = i;
     c.b = value;
-    bool ok = (c.atMs = millis(), xQueueSend(netCommands, &c, 0)) == pdTRUE;
+    bool ok = netCommands && (c.atMs = millis(), xQueueSend(netCommands, &c, 0)) == pdTRUE;
     return netSendJson(req, ok ? "{\"ok\":true}" : "{\"ok\":false}");
   }
   return netSendJson(req, "{\"ok\":false}");
 }
 
 esp_err_t netJpg(httpd_req_t *req) {
+  if (!visionOk) { httpd_resp_send_404(req); return ESP_FAIL; }
   visionStreamClients++;
-  unsigned long start = millis();
-  while (visionJpegMs == 0 && millis() - start < 1500) vTaskDelay(20);
+  unsigned long start = millis();          // wait for a picture taken after the request, never an old one
+  while ((long)(visionJpegMs - start) <= 0 && millis() - start < 1500) vTaskDelay(20);
+  bool fresh = (long)(visionJpegMs - start) > 0;
   uint8_t *copy = NULL;
   size_t len = 0;
   xSemaphoreTake(visionJpegMutex, portMAX_DELAY);
-  if (visionJpeg && visionJpegLen) {
+  if (fresh && visionJpeg && visionJpegLen) {
     copy = (uint8_t *)ps_malloc(visionJpegLen);
     if (copy) { memcpy(copy, visionJpeg, visionJpegLen); len = visionJpegLen; }
   }
@@ -241,12 +247,17 @@ esp_err_t netStream(httpd_req_t *req) {
   httpd_resp_set_type(req, "multipart/x-mixed-replace;boundary=dimerframe");
   httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
   visionStreamClients++;
-  unsigned long lastSent = 0;
+  unsigned long lastSent = 0, lastNewMs = millis();
   esp_err_t res = ESP_OK;
   uint8_t *copy = NULL;
   size_t copyCap = 0;
   while (res == ESP_OK && !netOtaActive) {
-    if (visionJpegMs == lastSent) { vTaskDelay(15); continue; }
+    if (visionJpegMs == lastSent) {
+      if (millis() - lastNewMs > 4000) break;   // the camera stopped: end the stream, the page asks again
+      vTaskDelay(15);
+      continue;
+    }
+    lastNewMs = millis();
     size_t len = 0;
     xSemaphoreTake(visionJpegMutex, portMAX_DELAY);
     lastSent = visionJpegMs;
@@ -286,7 +297,7 @@ void netBegin() {
 
   uint8_t mac[6];
   esp_read_mac(mac, ESP_MAC_WIFI_STA);    // works before Wi-Fi is on (WiFi.macAddress gives 00:00 here)
-  snprintf(netApName, sizeof(netApName), "%s-%02X%02X", cfg.name, mac[4], mac[5]);
+  snprintf(netApName, sizeof(netApName), "%s-%02X%02X", cfg.name[0] ? cfg.name : "Dimer", mac[4], mac[5]);
   snprintf(netHostname, sizeof(netHostname), "dimer-%02x%02x", mac[4], mac[5]);
 
   // Is the home Wi-Fi strong enough? Looking first, before Dimer's own Wi-Fi starts, keeps the phone's
@@ -333,8 +344,11 @@ void netBegin() {
   conf.server_port = 80;
   conf.ctrl_port = 32768;
   conf.max_uri_handlers = 8;
-  conf.stack_size = 6144;
+  conf.stack_size = 8192;
   conf.core_id = 0;
+  conf.recv_wait_timeout = 3;             // a phone that stops answering is dropped after 3 s, not 5
+  conf.send_wait_timeout = 3;
+  conf.lru_purge_enable = true;           // all connections in use: the oldest one makes room
   if (httpd_start(&netServer, &conf) == ESP_OK) {
     netAddPage(netServer, "/", netPage);
     netAddPage(netServer, "/api/status", netStatus);
@@ -349,6 +363,9 @@ void netBegin() {
   sconf.max_uri_handlers = 2;
   sconf.stack_size = 6144;
   sconf.core_id = 0;
+  sconf.recv_wait_timeout = 3;
+  sconf.send_wait_timeout = 3;            // a stuck viewer is dropped after 3 s, so the next one gets the picture
+  sconf.lru_purge_enable = true;
   if (httpd_start(&netStreamServer, &sconf) == ESP_OK) netAddPage(netStreamServer, "/stream", netStream);
 }
 
