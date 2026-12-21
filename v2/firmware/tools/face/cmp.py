@@ -4,6 +4,7 @@ cas = cv2.CascadeClassifier(cv2.data.lbpcascades + 'lbpcascade_frontalface.xml')
 os.makedirs('pgm', exist_ok=True)
 tot = agree = 0
 minFace = int(sys.argv[1]) if len(sys.argv) > 1 else 24
+step = float(sys.argv[2]) if len(sys.argv) > 2 else 1.1     # must match FACE_SCALE_STEP in facefind.h
 for p in sorted(glob.glob('img/*')):
     im = cv2.imread(p, cv2.IMREAD_GRAYSCALE)
     if im is None: continue
@@ -16,7 +17,7 @@ for p in sorted(glob.glob('img/*')):
     im = cv2.resize(im, (240, 320), interpolation=cv2.INTER_AREA)
     name = 'pgm/' + os.path.basename(p).rsplit('.', 1)[0] + '.pgm'
     cv2.imwrite(name, im)
-    ref = cas.detectMultiScale(im, scaleFactor=1.2, minNeighbors=3, minSize=(minFace, minFace))
+    ref = cas.detectMultiScale(im, scaleFactor=step, minNeighbors=3, minSize=(minFace, minFace))
     out = subprocess.run(['./host', '-m', str(minFace), name], capture_output=True, text=True).stdout.strip()
     n = int(out.split('faces=')[1].split()[0])
     tot += 1; agree += (n == len(ref))

@@ -499,8 +499,9 @@ void loop() {
     if (!vis.faceSeen || !fresh) faceStreak = 0;
     else if ((long)(vis.faceMs - stillSinceMs) > 150) {
       faceStreak++;
-      // The first sighting needs two searches in a row. Someone seen a moment ago is trusted at once.
-      if (faceStreak >= 2 || (personMs != 0 && now - personMs < 3000)) {
+      // The first sighting needs two searches in a row. Someone seen a moment ago is trusted at once,
+      // and so is anyone while following (Dimer is then looking for the person it just lost).
+      if (faceStreak >= 2 || state == FOLLOW || (personMs != 0 && now - personMs < 3000)) {
         personMs = now; personX = vis.faceX; personY = vis.faceY; personNew = true;
       }
     }
@@ -765,12 +766,12 @@ void loop() {
           followLastX = personX;
           faceMood(MOOD_FOCUSED);
         } else faceMood(now - stateStartMs > 1500 ? MOOD_LOVE : MOOD_HAPPY);   // looking right at you
-      } else if (now - personMs > 700 && now - followStoppedMs > 700) {
+      } else if (now - personMs > 1000 && now - followStoppedMs > 700) {
         // No face for a moment. Dimer's view is narrow, so the person has probably stepped out of it.
         // Something moving at one side: turn there. Otherwise look to the side where they were last seen.
         bool calm = vis.frameMs > stillSinceMs + 700;          // the picture has settled since the last push
         if (calm && vis.motion > 0.02 && fabs(vis.motionX) > 0.3) way = vis.motionX > 0 ? 1 : -1;
-        else if (followSide != 0 && followSearches < 4 && now - followStoppedMs > 900) { way = followSide; followSearches++; }
+        else if (followSide != 0 && followSearches < 4 && now - followStoppedMs > 1200) { way = followSide; followSearches++; }
         if (way) {
           pushMs = followGain * 220;
           faceMood(MOOD_SURPRISED);

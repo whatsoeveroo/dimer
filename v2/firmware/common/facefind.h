@@ -3,7 +3,7 @@
 //
 // How it works, in short: a 24 x 24 pixel window slides over the picture. For each spot, a chain of
 // 20 quick tests ("stages") asks "could this be a face?". Almost every spot fails the first test or two,
-// so it is fast. To find bigger faces the picture is shrunk step by step (by 1.2 each time) and the same
+// so it is fast. To find bigger faces the picture is shrunk step by step (by 1.1 each time) and the same
 // window slides over the smaller pictures. A real face is found several times, at nearby spots and sizes;
 // those hits are merged into one box. A lone hit is ignored, because it is usually a mistake.
 //
@@ -22,7 +22,9 @@ struct FaceWork {
 };
 
 #define FACE_MAX_RAW 96                 // hits kept before merging
-#define FACE_SCALE_STEP 1.2f
+#ifndef FACE_SCALE_STEP
+#define FACE_SCALE_STEP 1.1f           // how much bigger each next face size is. 1.2 is quicker, but a face whose
+#endif                                  // size falls between two steps is then often missed (seen on the robot)
 #ifndef FACE_FINE_BELOW
 #define FACE_FINE_BELOW 100              // pictures narrower than this are searched at every spot, wider ones at every second
 #endif
@@ -63,9 +65,9 @@ static inline bool faceSimilar(const FaceBox &a, const FaceBox &b) {
 // gray: the picture, w x h, upright, one byte per pixel. minFace: the smallest face to look for, in pixels
 // (24 or more; bigger = faster, but faces far away are missed). minHits: hits a face needs to count (3 is safe).
 // Fills out[] with up to maxOut faces, the surest first, and returns how many. evals (optional) counts the
-// work done, to compare speeds.
+// work done, to compare speeds. maxFace (optional): the biggest face to look for, in pixels; 0 = no limit.
 static int faceFind(const uint8_t *gray, int w, int h, FaceWork &wk, int minFace, FaceBox *out, int maxOut,
-                    int minHits = 3, uint32_t *evalsOut = nullptr) {
+                    int minHits = 3, uint32_t *evalsOut = nullptr, int maxFace = 0) {
   static FaceBox raw[FACE_MAX_RAW];
   int nRaw = 0;
   uint32_t evals = 0;
@@ -73,6 +75,7 @@ static int faceFind(const uint8_t *gray, int w, int h, FaceWork &wk, int minFace
   for (;; scale *= FACE_SCALE_STEP) {
     int sw = (int)(w / scale), sh = (int)(h / scale);
     if (sw < FACE_WIN || sh < FACE_WIN) break;
+    if (maxFace > 0 && FACE_WIN * scale > maxFace) break;
     // 1) The picture at this size (smooth shrinking: each new pixel mixes its 4 nearest old ones).
     const uint8_t *img = gray;
     if (sw != w || sh != h) {

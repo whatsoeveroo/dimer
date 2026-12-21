@@ -26,10 +26,11 @@ int main(int argc, char **argv) {
 }
 #else
 int main(int argc, char **argv) {
-  int minFace = 24, minHits = 3;
+  int minFace = 24, minHits = 3, maxFace = 0;
   for (int a = 1; a < argc; a++) {
     if (!strcmp(argv[a], "-m")) { minFace = atoi(argv[++a]); continue; }
     if (!strcmp(argv[a], "-n")) { minHits = atoi(argv[++a]); continue; }
+    if (!strcmp(argv[a], "-M")) { maxFace = atoi(argv[++a]); continue; }
     FILE *f = fopen(argv[a], "rb");
     if (!f) { printf("%s: cannot open\n", argv[a]); continue; }
     int w, h, mx;
@@ -43,7 +44,7 @@ int main(int argc, char **argv) {
     FaceBox out[8];
     uint32_t evals = 0;
     auto t0 = std::chrono::steady_clock::now();
-    int n = faceFind(g.data(), w, h, wk, minFace, out, 8, minHits, &evals);
+    int n = faceFind(g.data(), w, h, wk, minFace, out, 8, minHits, &evals, maxFace);
     double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     printf("%s %dx%d faces=%d evals=%u ms=%.2f", argv[a], w, h, n, evals, ms);
     for (int i = 0; i < n; i++) printf(" [%d,%d,%d hits=%d]", out[i].x, out[i].y, out[i].size, out[i].hits);

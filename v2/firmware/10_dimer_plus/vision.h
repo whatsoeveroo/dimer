@@ -216,16 +216,19 @@ void visionAnalyse(const uint8_t *p) {
 
 // Looks for a face in visionGray (gw x gh, upright) and stores the answer. shotMs = when the picture was taken.
 void visionFaceSearch(int gw, int gh, int smallest, unsigned long shotMs) {
-  static int lastSize = 0, misses = 0;
-  // After a face was found, the next search skips much smaller faces: that makes following quicker.
-  int minFace = lastSize ? max(smallest, lastSize * 7 / 10) : smallest;
-  FaceBox box[1];
+  static int lastSize = 0;
+  static unsigned long lastFoundMs = 0;
   unsigned long t0 = millis();
+  if (lastSize && t0 - lastFoundMs > 2000) lastSize = 0;      // not seen for 2 seconds: start afresh
+  // After a face was found, the next searches only try sizes near that one (a face does not suddenly
+  // double or halve). That is quicker, and a wrong hit of quite another size cannot slip in.
+  int minFace = lastSize ? max(smallest, lastSize * 3 / 4) : smallest;
+  int maxFace = lastSize ? lastSize * 7 / 5 : 0;
+  FaceBox box[1];
   // A new face must be found 3 times over (nearby spots and sizes). One that was just seen needs only 2.
-  int n = faceFind(visionGray, gw, gh, visionFaceWork, minFace, box, 1, lastSize ? 2 : 3);
+  int n = faceFind(visionGray, gw, gh, visionFaceWork, minFace, box, 1, lastSize ? 2 : 3, nullptr, maxFace);
   int took = (int)(millis() - t0);
-  if (n > 0) { lastSize = box[0].size; misses = 0; }
-  else if (++misses >= 2) lastSize = 0;
+  if (n > 0) { lastSize = box[0].size; lastFoundMs = t0; }
   xSemaphoreTake(visionMutex, portMAX_DELAY);
   visionLatest.faceSeen = n > 0;
   if (n > 0) {
