@@ -34,6 +34,13 @@ Checked in CAD: 26 wires of 1.4 mm with their plugs, and the head at 0, 5, 10, 1
 
 Part 25 is a 2 mm leftover block that touched a sensor plug. It is in the assembly but not on the plates. You do not need it.
 
+## Upgrading a v2 robot
+
+1. Print `plate_upgrade_only.3mf` and swap the seven parts.
+2. Stand the XIAO upright on its shelf with its **pins facing back**, so the plugs go through the new window in the back plate. If it lay flat with the plugs coming out of the roof, turn it now.
+3. Move the amplifier onto the lid.
+4. Replace the long wires with 10 cm ones and follow step 6 of the [build guide](../../docs/BUILD.md).
+
 ## Change it yourself
 
 `source/make_housing_v3.py` builds the changed parts from the v2 parts in `source/v2_parts/` (which also has the old ring with the loop). `source/pack_plates.py` lays out the plates.
