@@ -1,4 +1,4 @@
-** Drc report for /home/user/dimer/pcb/dimer_main.kicad_pcb **
+** Drc report for dimer_main.kicad_pcb **
 ** Created on 2026-11-16 07:43:41 **
 
 ** Found 64 DRC violations **
